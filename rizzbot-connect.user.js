@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.23.0
+// @version      1.24.0
 // @author       rizzbotdev
-// @description  Bring girls into RizzBot from the sites you use in your browser. Instagram: add her from her profile, with your chat, and draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a status badge on every match and chat, chats synced by themselves, and one-press import. Reads only what Tinder already loaded; never sends Tinder a request or presses its buttons.
+// @description  Bring girls into RizzBot from the sites you use in your browser. Instagram: add her from her profile, with your chat, and draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a status badge on every match and chat, chats synced by themselves, one-press import, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
 // @icon         https://rizzbotproject.vercel.app/icon.png
 // @homepageURL  https://github.com/rizzbotdev/rizzbot-connect
@@ -466,10 +466,11 @@
 		id: "tinder",
 		name: "Tinder",
 		matches: ["https://tinder.com/*"],
-		description: "Tinder: a status badge on every match and chat, chats synced by themselves, and one-press import. Reads only what Tinder already loaded; never sends Tinder a request or presses its buttons.",
+		description: "Tinder: a status badge on every match and chat, chats synced by themselves, one-press import, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.",
 		storage: "tinder.",
 		network: ["hook.ts"],
 		requests: "none",
+		presses: ["send.ts"],
 		testUrls: ["https://tinder.com/app/messages/5f00000000000000000000a15f00000000000000000000b2"]
 	};
 	var CHESS_ICON = {
@@ -514,7 +515,7 @@
 	function bubblesOf(text) {
 		return text.split("\n").map((b) => b.trim()).filter(Boolean);
 	}
-	var CSS$1 = `
+	var CSS$2 = `
 :host { all: initial; }
 .wrap, .bwrap {
   --rose: #f43f5e; --pink: #ec4899; --ok: #22c55e; --warn: #f59e0b; --err: #ef4444;
@@ -860,7 +861,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			const host = this.doc.createElement(tag);
 			const root = closedShadow(host);
 			const style = this.doc.createElement("style");
-			style.textContent = CSS$1;
+			style.textContent = CSS$2;
 			root.appendChild(style);
 			const wrap = this.doc.createElement("div");
 			wrap.className = cls;
@@ -1659,11 +1660,24 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 	var str$3 = (v) => typeof v === "string" && v.trim() ? v : null;
 	function readGrade(v) {
 		const g = v;
+		const g2 = g;
 		const r = typeof g?.rating === "number" && Number.isInteger(g.rating) && g.rating >= 1 && g.rating <= 10 ? g.rating : null;
 		return r ? {
 			rating: r,
-			word: str$3(g.word) ?? String(r)
+			word: str$3(g.word) ?? String(r),
+			we: str$3(g2?.we)?.trim() ?? null
 		} : null;
+	}
+	function readFollowUp(her, then) {
+		const h = str$3(her)?.trim();
+		const t = str$3(then)?.trim();
+		return h && t ? {
+			her: h,
+			then: t
+		} : {
+			her: null,
+			then: null
+		};
 	}
 	function readDrafts(raw) {
 		const r = raw ?? {};
@@ -1680,7 +1694,9 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				return typeof o?.index === "number" && Number.isInteger(o.index) && o.index >= 0 && str$3(o.text) ? [{
 					index: o.index,
 					text: String(o.text),
-					grade: readGrade(o.grade)
+					grade: readGrade(o.grade),
+					why: str$3(o.why)?.trim() ?? null,
+					...readFollowUp(o.her, o.then)
 				}] : [];
 			});
 			const rt = d.replies_to;
@@ -1689,11 +1705,15 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				id: str$3(d.id),
 				created_at: str$3(d.created_at) ?? "",
 				lines,
+				words: str$3(d.thoughts)?.trim() ?? null,
+				ask: str$3(d.ask)?.trim() ?? null,
+				worked: typeof d.worked === "number" && Number.isInteger(d.worked) && d.worked >= 1 ? d.worked : null,
 				replies_to: rt && str$3(rt.kind) ? {
 					kind: str$3(rt.kind),
 					what: str$3(rt.what) ?? ""
 				} : null,
 				hold: h && str$3(h.title) ? {
+					kind: h.kind === "react" || h.kind === "wait" ? h.kind : "no_reply",
 					title: str$3(h.title),
 					why: str$3(h.why) ?? ""
 				} : null,
@@ -1701,11 +1721,45 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				graded: d.graded === true || lines.some((l) => l.grade)
 			};
 		}
+		const j = r.job;
 		return {
 			girl,
 			drafts,
-			drafting: r.drafting === true
+			drafting: r.drafting === true,
+			lastFrom: r.last_from === "him" || r.last_from === "her" ? r.last_from : null,
+			job: j && str$3(j.kind) ? {
+				kind: str$3(j.kind),
+				stage: str$3(j.stage)?.trim() ?? null
+			} : null
 		};
+	}
+	var isLevel = (v) => v === "fast" || v === "normal" || v === "deep";
+	function whoBody(who) {
+		const out = {};
+		for (const [k, v] of Object.entries(who)) if (typeof v === "string" && v) out[k] = v;
+		return out;
+	}
+	var readStarted = (r) => {
+		const o = r ?? {};
+		return o.started === true ? { started: true } : {
+			started: false,
+			why: str$3(o.why) ?? "busy"
+		};
+	};
+	async function pressSuggest(api, who, level) {
+		return readStarted(await api.call("POST", "/api/connect/suggest", {
+			...whoBody(who),
+			press: true,
+			level
+		}, 3e4));
+	}
+	async function askRizzBot(api, who, text, level, setId) {
+		return readStarted(await api.call("POST", "/api/connect/ask", {
+			...whoBody(who),
+			text,
+			level,
+			...setId ? { suggestion_id: setId } : {}
+		}, 3e4));
 	}
 	async function fetchDrafts(api, who) {
 		return readDrafts(await api.call("GET", draftsPath(who), void 0, 2e4));
@@ -1718,10 +1772,6 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			bubbles: true,
 			...app ? { app } : {}
 		}, 3e4);
-	}
-	function draftsLabel(a) {
-		if (!a?.girl || a.drafts) return null;
-		return a.drafting ? `Drafting for ${a.girl.name}` : null;
 	}
 	var GRADE_POLL_MS = 4e3;
 	var draftTiming = {
@@ -1806,7 +1856,9 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				this.follow(key, had?.answer ?? {
 					girl: null,
 					drafts: null,
-					drafting: false
+					drafting: false,
+					lastFrom: null,
+					job: null
 				}, who);
 			}).finally(() => {
 				this.inFlight.delete(key);
@@ -4694,7 +4746,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		}
 	}
 	var DEFAULT_STYLE = "position:absolute;top:6px;right:6px;z-index:5;pointer-events:auto";
-	var CSS = `
+	var CSS$1 = `
 :host { all: initial; }
 .chip {
   display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px 0 6px; border: 0; border-radius: 999px;
@@ -4735,7 +4787,7 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 		muted: "#6b7078",
 		grey: "#a1a1aa"
 	};
-	var ICON = {
+	var ICON$1 = {
 		check: ["M20 6 9 17l-5-5"],
 		plus: ["M12 5v14", "M5 12h14"],
 		down: ["M12 5v14", "m19 12-7 7-7-7"],
@@ -4837,7 +4889,7 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 			const host = this.doc.createElement("rizzbot-connect-mark");
 			const root = closedShadow(host);
 			const style = this.doc.createElement("style");
-			style.textContent = CSS;
+			style.textContent = CSS$1;
 			root.appendChild(style);
 			const wrap = this.doc.createElement("span");
 			root.appendChild(wrap);
@@ -4885,7 +4937,7 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 					const svg = this.doc.createElementNS(SVG_NS, "svg");
 					svg.setAttribute("viewBox", "0 0 24 24");
 					svg.setAttribute("aria-hidden", "true");
-					for (const d of ICON[spec.icon]) {
+					for (const d of ICON$1[spec.icon]) {
 						const path = this.doc.createElementNS(SVG_NS, "path");
 						path.setAttribute("d", d);
 						svg.appendChild(path);
@@ -5067,6 +5119,7 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 		const y = placeOf(b);
 		return (x[0] === y[0] ? 0 : x[0] - y[0]) || x[1] - y[1] || x[2] - y[2];
 	}
+	var MAX_ANSWERS = 50;
 	var TinderCapture = class {
 		selfId = null;
 		version = 0;
@@ -5083,6 +5136,7 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 			up: 0,
 			down: 0
 		};
+		answered = new Map();
 		constructor(opts = {}) {
 			this.readReactions = opts.readReactions ?? channelReactions;
 		}
@@ -5245,6 +5299,14 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 			const x = fromLegacy(d);
 			if (!x) return;
 			seated([x], false, this.up(1));
+			const said = this.answered.get(matchId) ?? {
+				total: 0,
+				texts: []
+			};
+			said.total++;
+			said.texts.push(x.text ?? "");
+			if (said.texts.length > MAX_ANSWERS) said.texts.splice(0, said.texts.length - MAX_ANSWERS);
+			this.answered.set(matchId, said);
 			const r = this.rec(matchId);
 			this.pushBatch(r, {
 				cutoff: null,
@@ -5280,6 +5342,15 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 				r.updates.shift();
 			}
 		}
+		sentCount(matchId) {
+			return this.answered.get(matchId)?.total ?? 0;
+		}
+		sendsSince(matchId, from) {
+			const a = this.answered.get(matchId);
+			if (!a) return [];
+			const oldestKept = a.total - a.texts.length;
+			return a.texts.slice(Math.max(0, from - oldestKept));
+		}
 		matchIds() {
 			return [...this.matches.values()].filter((r) => !r.group).map((r) => r.matchId);
 		}
@@ -5288,6 +5359,12 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 		}
 		matchVersion(matchId) {
 			return this.matches.get(matchId)?.version ?? 0;
+		}
+		hasMessages(matchId) {
+			const r = this.matches.get(matchId);
+			if (!r) return null;
+			if (r.listed === "messages" || r.listNewest || r.updates.some((u) => u.messages.length) || (r.history?.size ?? 0) > 0 || this.sentCount(matchId) > 0) return true;
+			return r.listed === "new" ? false : null;
 		}
 		listedAs(matchId) {
 			return this.matches.get(matchId)?.listed ?? null;
@@ -5566,7 +5643,7 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 	function girlUrl(origin, slug, review = false) {
 		return `${origin}/chats/${encodeURIComponent(slug)}${review ? "?review=tinder" : ""}`;
 	}
-	function pillFor(s) {
+	function offerFor(s) {
 		if (!s.connected) return { kind: "connect" };
 		if (!s.onHerChat || s.group) return { kind: "hidden" };
 		const name = s.name ?? "her";
@@ -5724,6 +5801,1020 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 			}
 			return send.apply(this, args);
 		};
+	}
+	function chatParts(doc, pathname) {
+		const id = matchFromPath(pathname);
+		if (!id) return null;
+		let field = null;
+		for (const t of Array.from(doc.querySelectorAll("form textarea"))) if (t.closest("form")?.querySelector("button[type=\"submit\"]")) {
+			field = t;
+			break;
+		}
+		const form = field?.closest("form") ?? null;
+		const send = form?.querySelector("button[type=\"submit\"]") ?? null;
+		const row = form?.parentElement ?? null;
+		if (!field || !form || !send || !row) return null;
+		const scroller = doc.getElementById(`SC.chat_${id}`);
+		const log = scroller?.querySelector("[role=\"log\"]") ?? null;
+		const list = log?.querySelector("ol") ?? null;
+		return {
+			id,
+			field,
+			form,
+			send,
+			row,
+			scroller: log && list ? scroller : null,
+			log: log && list ? log : null,
+			list: log ? list : null
+		};
+	}
+	function ownBubbles(list, text) {
+		let n = 0;
+		for (const li of Array.from(list?.querySelectorAll("li") ?? [])) {
+			const t = li.querySelector(".text");
+			if (t && (t.textContent ?? "").trim() === text && !li.querySelector(".msgBackground--received")) n++;
+		}
+		return n;
+	}
+	function chatMessages(list) {
+		const out = [];
+		for (const li of Array.from(list?.querySelectorAll("li") ?? [])) {
+			const text = (li.querySelector(".text")?.textContent ?? "").trim();
+			if (text) out.push({
+				from: li.querySelector(".msgBackground--received") ? "her" : "him",
+				text
+			});
+		}
+		return out;
+	}
+	function atBottom(scroller) {
+		return !!scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+	}
+	function normalizeQuote(s) {
+		return s.toLowerCase().replace(/[‘’‚‛]/g, "'").replace(/[“”„‟]/g, "\"").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+	}
+	var distinctive = (norm) => norm.length >= 12 || norm.split(" ").length >= 3;
+	function matchOne(inner, msgs) {
+		for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].text === inner) return msgs[i];
+		const norm = normalizeQuote(inner);
+		if (!norm) return null;
+		for (let i = msgs.length - 1; i >= 0; i--) if (normalizeQuote(msgs[i].text) === norm) return msgs[i];
+		if (distinctive(norm)) {
+			for (let i = msgs.length - 1; i >= 0; i--) if (normalizeQuote(msgs[i].text).includes(norm)) return msgs[i];
+		}
+		return null;
+	}
+	function matchQuote(inner, msgs) {
+		if (!inner) return null;
+		const direct = matchOne(inner, msgs);
+		if (direct) return {
+			from: direct.from,
+			full: direct.text
+		};
+		const parts = inner.split(/\s+\/\s+/);
+		if (parts.length < 2) return null;
+		const found = parts.map((p) => matchOne(p, msgs));
+		if (found.some((m) => !m)) return null;
+		return {
+			from: found[0].from,
+			full: found.map((m) => m.text).join(" / ")
+		};
+	}
+	function quotes(text, msgs, out) {
+		let at = 0;
+		const plain = (to) => {
+			if (to > at) out.push({
+				kind: "text",
+				text: text.slice(at, to)
+			});
+		};
+		for (const m of text.matchAll(/"([^"\n]{1,300})"|“([^”\n]{1,300})”/g)) {
+			const i = m.index ?? 0;
+			const inner = m[1] ?? m[2] ?? "";
+			const hit = matchQuote(inner, msgs);
+			if (!hit) continue;
+			plain(i);
+			out.push({
+				kind: "quote",
+				text: inner,
+				from: hit.from,
+				full: hit.full
+			});
+			at = i + m[0].length;
+		}
+		plain(text.length);
+	}
+	function pieces(text, msgs) {
+		const out = [];
+		let at = 0;
+		for (const m of text.matchAll(/`([^`\n]{1,300})`|\*\*([^*\n]{1,200})\*\*/g)) {
+			const i = m.index ?? 0;
+			quotes(text.slice(at, i), msgs, out);
+			out.push(m[1] !== void 0 ? {
+				kind: "send",
+				text: m[1]
+			} : {
+				kind: "bold",
+				text: m[2] ?? ""
+			});
+			at = i + m[0].length;
+		}
+		quotes(text.slice(at), msgs, out);
+		return out;
+	}
+	var paragraphs = (text) => text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+	function pieceNodes(doc, text, msgs) {
+		return pieces(text, msgs).map((p) => {
+			if (p.kind === "text") return doc.createTextNode(p.text);
+			const el = doc.createElement(p.kind === "bold" ? "b" : "span");
+			el.textContent = p.text;
+			if (p.kind === "quote") {
+				el.className = `q ${p.from}`;
+				el.title = p.full === p.text ? p.from === "her" ? "her message" : "your message" : `${p.from === "her" ? "her message" : "your message"}: ${p.full}`;
+			} else if (p.kind === "send") el.className = "sp";
+			return el;
+		});
+	}
+	var inchatTiming = {
+		clockMs: 400,
+		footMs: 1500,
+		footKnownMs: 4e3
+	};
+	var LEVELS = [
+		{
+			id: "fast",
+			label: "Fast",
+			about: "A quicker, lighter model. Good for a quick look.",
+			icon: "rabbit"
+		},
+		{
+			id: "normal",
+			label: "Normal",
+			about: "The usual answer. Reads the playbook when you ask it to.",
+			icon: "gauge"
+		},
+		{
+			id: "deep",
+			label: "Deep",
+			about: "Always reads the playbook and thinks hardest. Slower.",
+			icon: "telescope"
+		}
+	];
+	var HOLD = {
+		no_reply: {
+			icon: "noReply",
+			tone: "38 92% 60%"
+		},
+		react: {
+			icon: "heart",
+			tone: "350 89% 66%"
+		},
+		wait: {
+			icon: "clock",
+			tone: "211 100% 68%"
+		}
+	};
+	var svg = (d, fill = "none") => `<svg viewBox="0 0 24 24" fill="${fill}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+	var ICON = {
+		send: svg("<path d=\"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z\"/><path d=\"m21.854 2.147-10.94 10.939\"/>"),
+		info: svg("<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 16v-4\"/><path d=\"M12 8h.01\"/>"),
+		chev: svg("<path d=\"m6 9 6 6 6-6\"/>"),
+		right: svg("<path d=\"m9 18 6-6-6-6\"/>"),
+		check: svg("<path d=\"M20 6 9 17l-5-5\"/>"),
+		up: svg("<path d=\"m5 12 7-7 7 7\"/><path d=\"M12 19V5\"/>"),
+		out: svg("<path d=\"M7 7h10v10\"/><path d=\"M7 17 17 7\"/>"),
+		loader: svg("<path d=\"M21 12a9 9 0 1 1-6.219-8.56\"/>"),
+		spark: svg("<path d=\"M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z\"/><path d=\"M20 3v4\"/><path d=\"M22 5h-4\"/><path d=\"M4 17v2\"/><path d=\"M5 18H3\"/>"),
+		gauge: svg("<path d=\"m12 14 4-4\"/><path d=\"M3.34 19a10 10 0 1 1 17.32 0\"/>"),
+		rabbit: svg("<path d=\"M13 16a3 3 0 0 1 2.24 5\"/><path d=\"M18 12h.01\"/><path d=\"M18 21h-8a4 4 0 0 1-4-4 7 7 0 0 1 7-7h.2L9.6 6.4a1 1 0 1 1 2.8-2.8L15.8 7h.2c3.3 0 6 2.7 6 6v1a2 2 0 0 1-2 2h-1a3 3 0 0 0-3 3\"/><path d=\"M20 8.54V4a2 2 0 1 0-4 0v3\"/><path d=\"M7.612 12.524a3 3 0 1 0-1.6 4.3\"/>"),
+		telescope: svg("<path d=\"m10.065 12.493-6.18 1.318a.934.934 0 0 1-1.108-.702l-.537-2.15a1.07 1.07 0 0 1 .691-1.265l13.504-4.44\"/><path d=\"m13.56 11.747 4.332-.924\"/><path d=\"m16 21-3.105-6.21\"/><path d=\"M16.485 5.94a2 2 0 0 1 1.455-2.425l1.09-.272a1 1 0 0 1 1.212.727l1.515 6.06a1 1 0 0 1-.727 1.213l-1.09.272a2 2 0 0 1-2.425-1.455z\"/><path d=\"m6.158 8.633 1.114 4.456\"/><path d=\"m8 21 3.105-6.21\"/><circle cx=\"12\" cy=\"13\" r=\"2\"/>"),
+		noReply: svg("<path d=\"M20.5 14.9A9 9 0 0 0 9.1 3.5\"/><path d=\"m2 2 20 20\"/><path d=\"M5.6 5.6C3 8.3 2.2 12.5 4 16l-2 6 6-2c3.4 1.8 7.6 1.1 10.3-1.7\"/>"),
+		heart: svg("<path d=\"M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z\"/>", "currentColor"),
+		clock: svg("<circle cx=\"12\" cy=\"12\" r=\"10\"/><polyline points=\"12 6 12 12 16 14\"/>")
+	};
+	var CSS = `
+:host { all: initial; display: block; }
+* { box-sizing: border-box; }
+.wrap { container-type: inline-size; font: 14px/1.5 "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: hsl(220 14% 93%); -webkit-font-smoothing: antialiased; text-align: left;
+  --round: Regola, "Gotham Rounded", ui-rounded, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --green: linear-gradient(135deg, hsl(152 65% 34%), hsl(160 70% 28%)); }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, textarea:focus-visible, [role="button"]:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+svg { width: 16px; height: 16px; flex: none; display: block; }
+/* her page's spinner: the open ring, turning */
+.spin { width: 14px; height: 14px; flex: none; display: block; animation: rzspin 1s linear infinite; }
+.spin svg { width: 100%; height: 100%; }
+@keyframes rzspin { to { transform: rotate(360deg); } }
+/* a piece arriving: the card floats up into place; the box grows into its height, so the chat above it is
+   pushed up over a beat instead of jumping. Played once per chat, never when Tinder's redraw puts a piece back */
+.block.enter { animation: rzpop 220ms cubic-bezier(0.32, 0.72, 0, 1) both; }
+@keyframes rzpop { from { opacity: 0; transform: translateY(10px); } }
+.dockwrap { display: grid; grid-template-rows: 1fr; }
+.dockwrap > .dock { min-height: 0; }
+.dockwrap.enter { animation: rzgrow 220ms cubic-bezier(0.32, 0.72, 0, 1) both; }
+.dockwrap.enter > .dock { overflow: hidden; }
+@keyframes rzgrow { from { grid-template-rows: 0fr; opacity: 0; } to { grid-template-rows: 1fr; opacity: 1; } }
+
+/* ---- the card: as wide as its longest draft, at most 60% of the chat, on his side ---- */
+.block { padding: 10px 0 12px; display: flex; justify-content: flex-end; }
+/* a chat with no message yet has no message list: the card sits just above the box instead */
+.wrap[data-foot="1"] .block { padding: 6px 16px 4px; }
+.card { width: fit-content; min-width: min(100%, 300px); max-width: 60%; background: #0e0e11; border: 1px solid #222228; border-radius: 16px; padding: 6px; box-shadow: 0 10px 30px rgb(0 0 0 / .45); display: flex; flex-direction: column; }
+@container (max-width: 640px) { .card { max-width: 100%; } }
+.bar, .talk, .err { width: 0; min-width: 100%; }
+.rowd { display: flex; align-items: center; gap: 8px; padding: 8px 4px; position: relative; }
+.rowd + .rowd, .hold + .rowd { border-top: 1px solid rgb(255 255 255 / .07); }
+.rowd.dim { opacity: .4; }
+/* Send over info, stuck to the top of the row's left side, as on her page */
+.ctl { display: flex; flex-direction: column; align-items: center; align-self: flex-start; gap: 2px; flex: none; }
+.plane { width: 32px; height: 30px; border-radius: 8px; border: 0; background: hsl(350 89% 60%); color: #fff; display: grid; place-items: center; transition: background .15s; padding: 0; }
+.plane:hover { background: hsl(350 89% 55%); }
+.plane[disabled] { background: #26262c; color: #8b8b94; cursor: default; }
+.seat { position: relative; width: 32px; height: 26px; display: grid; place-items: center; border-radius: 8px; border: 0; background: none; color: hsl(240 4% 52%); padding: 0; flex: none; cursor: default; }
+button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05); color: hsl(220 14% 93%); }
+.seat img { width: 20px; height: 20px; display: block; }
+.seat.g { width: 28px; height: 32px; color: hsl(240 6% 66% / .5); }
+/* clipped a little past its edge: a folded follow-up is still laid out under the bubbles (only its track is 0
+   tall), and unclipped it hung out of the card's last row and added a blank band to the chat's scroll. The margin
+   leaves room for the sliver that peeks out, its hover nudge and its press area */
+.bubs { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding-left: 14px; overflow: clip; overflow-clip-margin: 12px; }
+.bub { position: relative; z-index: 2; max-width: 100%; background: var(--green); color: #fff; border-radius: 16px 16px 2px 16px; padding: 8px 12px; font: 16px/21px var(--round); white-space: pre-wrap; overflow-wrap: anywhere; }
+.bub.gone { opacity: .5; }
+.bub.her { background: hsl(240 6% 15%); color: hsl(220 14% 90% / .85); border-radius: 16px 16px 16px 2px; align-self: flex-start; max-width: 85%; z-index: auto; }
+/* the hover cards: RizzBot's popover. Hover only: a press never pins one. As on her page, the grade's opens
+   under the grade, right edges level; the info card opens to the LEFT of the info button, level with it, in the
+   free space beside the card (so neither covers the line it is about) */
+.pop { position: absolute; left: auto; right: 0; top: calc(100% - 6px); z-index: 12; width: 304px; max-width: 100%; background: hsl(240 8% 6.5%); border: 1px solid hsl(240 6% 15%); border-radius: 10px; padding: 10px; box-shadow: 0 12px 32px rgb(0 0 0 / .6); display: none; flex-direction: column; gap: 6px; pointer-events: none; }
+.rowd.last .pop.g { top: auto; bottom: calc(100% - 6px); }
+.ctl .pop { right: calc(100% + 14px); top: 38px; max-width: min(304px, calc(100cqw - 100% - 44px)); }
+/* the last row is at the chat's foot: its info card grows upward from the row's bottom, or the chat's edge would cut it */
+.rowd.last .ctl .pop { top: auto; bottom: 4px; }
+/* a narrow chat: the card takes the whole width, so there is no room beside it and the info card opens under its row */
+@container (max-width: 640px) {
+  .ctl .pop { right: auto; left: 0; top: calc(100% - 6px); max-width: 100%; }
+  .rowd.last .ctl .pop { top: auto; bottom: calc(100% - 6px); }
+}
+.seat:hover + .pop, .seat:focus-visible + .pop { display: flex; }
+.pop p { margin: 0; font-size: 12.5px; line-height: 1.45; color: hsl(220 14% 93%); }
+.pop .lbl { font-size: 10px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: hsl(240 6% 66%); }
+.pop .why { color: hsl(240 6% 66%); }
+.pop b { font-weight: 600; }
+
+/* a follow-up (web/app/globals.css .fu-*): the follow-up bubble IS the sliver peeking out from behind the
+   draft's last bubble; a press floats it down into its own place while her likely reply flows in above it */
+.fu-zone { position: absolute; left: 0; right: 0; top: 50%; bottom: -10px; z-index: 3; cursor: pointer; }
+.fu-reveal { --fu-ease: cubic-bezier(0.32, 0.72, 0, 1); display: grid; grid-template-rows: 0fr; transition: grid-template-rows 300ms var(--fu-ease); align-self: stretch; }
+.fu-reveal[data-open="true"] { grid-template-rows: 1fr; }
+.fu-reveal > div { min-height: 0; }
+.fu-reveal:not([data-open="true"]) > * { pointer-events: none; }
+.fu-reveal:not([data-open="true"]) .fu-then { pointer-events: auto; }
+.fu-flow { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; }
+.fu-if { display: flex; align-items: center; gap: 8px; font-size: 9.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .14em; color: hsl(240 6% 66% / .5); }
+.fu-if::before, .fu-if::after { content: ""; height: 1px; flex: 1; }
+.fu-if::before { background: linear-gradient(to right, transparent, hsl(240 6% 15%)); }
+.fu-if::after { background: linear-gradient(to left, transparent, hsl(240 6% 15%)); }
+.fu-row { margin-top: 6px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.fu-then { z-index: 1; transform-origin: 0 0; transform: translate(var(--fu-tx, 0px), var(--fu-ty, 0px)) scale(var(--fu-sx, 1), var(--fu-sy, 1)); opacity: .5; transition: transform 300ms var(--fu-ease), opacity 200ms ease; cursor: pointer; }
+.fu-then:not([data-ready]) { visibility: hidden; }
+.fu-reveal[data-hint="true"]:not([data-open="true"]) .fu-then { transform: translate(var(--fu-tx, 0px), calc(var(--fu-ty, 0px) + var(--fu-nudge, 0px))) scale(var(--fu-sx, 1), var(--fu-sy, 1)); opacity: .6; transition-duration: 180ms; }
+.fu-reveal[data-open="true"] .fu-then { transform: none; opacity: 1; visibility: visible; }
+.fu-skin { position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(135deg, hsl(153 46% 25%), hsl(160 50% 19%)); transition: opacity 180ms ease 110ms; }
+.fu-reveal[data-open="true"] .fu-skin { opacity: 0; transition: opacity 180ms ease; }
+.fu-text { position: relative; opacity: 0; transition: opacity 70ms ease; }
+.fu-reveal[data-open="true"] .fu-text { opacity: 1; transition: opacity 160ms ease 110ms; }
+.fu-flow, .fu-late { opacity: 0; transform: translateY(-6px); pointer-events: none; transition: opacity 110ms ease, transform 220ms var(--fu-ease); }
+.fu-reveal[data-open="true"] .fu-flow, .fu-reveal[data-open="true"] .fu-late { opacity: 1; transform: none; pointer-events: auto; transition: opacity 200ms ease 60ms, transform 300ms var(--fu-ease) 30ms; }
+.fu-reveal[data-open="true"] .fu-late { transition-delay: 140ms, 110ms; }
+.fu-reveal.still, .fu-reveal.still * { transition: none !important; }
+
+/* RizzBot's words, at the bottom of the card: folded behind her page's quiet "Worked for 14s" row, shown on a press */
+.bar { border-top: 1px solid rgb(255 255 255 / .07); padding: 6px 4px 2px; display: flex; flex-direction: column; gap: 4px; }
+.bar .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 20px; }
+.bar .lab { display: flex; width: fit-content; align-items: center; gap: 4px; border: 0; background: none; border-radius: 4px; padding: 2px 4px; font-size: 11.5px; color: hsl(240 6% 66% / .55); transition: color .15s; }
+.bar .lab:hover { color: hsl(240 6% 66%); }
+.bar .lab svg { width: 12px; height: 12px; transition: transform .15s; }
+.bar[data-open="1"] .lab svg { transform: rotate(90deg); }
+.bar .full { font-size: 13px; line-height: 1.55; color: #d6d6dc; padding: 0 4px 6px; }
+.full p, .ans p { margin: 0; }
+.full p + p, .ans p + p { margin-top: .7em; }
+.mark { width: 18px; height: 18px; border-radius: 50%; flex: none; display: block; }
+.side { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: hsl(240 6% 66% / .8); flex: none; margin-top: 1px; }
+.foot { border-top: 1px solid rgb(255 255 255 / .07); display: flex; justify-content: flex-end; padding: 8px 8px 4px; }
+/* a message of the chat it quotes: that message's bubble, his blue or her grey; a line to send: the drafts' green */
+.q { display: inline-block; max-width: 100%; padding: .12em .55em; border-radius: 12px; font-family: var(--round); font-size: .93em; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; }
+.q.him { background: linear-gradient(135deg, hsl(211 100% 52% / .55), hsl(228 85% 58% / .55)); color: hsl(0 0% 100% / .92); border-bottom-right-radius: 5px; }
+.q.her { background: hsl(240 6% 18%); box-shadow: inset 0 0 0 1px hsl(240 6% 27%); color: hsl(220 14% 88%); border-bottom-left-radius: 5px; }
+.sp { display: inline-block; max-width: 100%; padding: 0 .5em; border-radius: .7em .7em .25em .7em; font-family: var(--round); font-size: .95em; white-space: normal; overflow-wrap: anywhere; color: #fff; background: var(--green); }
+/* chat style: his message to RizzBot (her page's quiet neutral bubble) and the answer */
+.talk { border-top: 1px solid rgb(255 255 255 / .07); padding: 10px 8px 6px; display: flex; flex-direction: column; gap: 8px; }
+.talk .mine { align-self: flex-end; max-width: 85%; background: hsl(240 6% 12%); color: hsl(220 14% 93% / .9); border-radius: 14px 14px 2px 14px; padding: 6px 11px; font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.talk .ans { display: flex; gap: 8px; align-items: flex-start; }
+.talk .ans > div { font-size: 13px; line-height: 1.55; color: #d6d6dc; flex: 1; min-width: 0; }
+.talk .ans .mark { margin-top: 1px; }
+/* "don't reply" and its kin: her page's row (hold-row.tsx): the call's icon where Send sits, a dashed bubble with the call, one sentence why under it */
+.hold { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: 8px; padding: 8px 4px; }
+.hold .hi { display: flex; min-height: 32px; width: 32px; align-items: center; justify-content: center; }
+.hold .hi svg { width: 17px; height: 17px; }
+.hold .hb { display: flex; min-width: 0; flex-direction: column; align-items: flex-end; gap: 4px; }
+.hold .call { max-width: 92%; border-radius: 16px 16px 2px 16px; border: 1px dashed; padding: 5px 12px; font: 12.5px/1.625 var(--round); }
+.hold .because { max-width: 100%; text-align: right; font-size: 11.5px; line-height: 1.4; color: hsl(240 6% 66%); }
+.err { margin: 0; padding: 6px 8px 2px; font-size: 12px; line-height: 1.4; color: #f87171; text-align: right; }
+/* a row in the card's place: Connect, Import */
+.lone { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; padding: 4px 4px 0; }
+.state-line { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #d6d6dc; }
+.sub { color: hsl(240 6% 66% / .8); font-size: 12px; }
+.cta { display: inline-flex; height: 32px; align-items: center; gap: 6px; border: 0; border-radius: 8px; background: hsl(350 89% 60%); color: #fff; padding: 0 12px; font-size: 13px; font-weight: 600; }
+.cta:hover { background: hsl(350 89% 55%); }
+/* a run going: the words, and her page's sweep under them (.job-sweep) */
+.working { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; padding: 4px 4px 0; }
+.working .what { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #d6d6dc; }
+.track { width: 220px; max-width: 100%; height: 3px; border-radius: 999px; background: rgb(255 255 255 / .07); overflow: hidden; }
+.sweep { height: 100%; width: 40%; border-radius: 999px; background: hsl(350 89% 60% / .8); animation: rzsweep 1.7s ease-in-out infinite; }
+@keyframes rzsweep { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+
+/* ---- the box: her page's composer ---- */
+.dock { padding: 2px 16px 10px; position: relative; }
+.dock .err { width: auto; min-width: 0; text-align: left; padding: 0 4px 6px; }
+.cbox { border-radius: 12px; border: 1px solid rgb(255 255 255 / .09); background: hsl(240 6% 10%); box-shadow: 0 8px 28px -10px rgba(0, 0, 0, .75); transition: border-color .15s; }
+.cbox:has(textarea:focus-visible) { border-color: rgb(255 255 255 / .25); }
+.cbox .r1 { display: flex; align-items: flex-start; padding: 6px 6px 0; }
+/* a size up from her page's 14px: beside Tinder's own 17px field the smaller one read as too small (owner, 2026-11-29) */
+.cbox textarea { display: block; min-height: 34px; min-width: 0; flex: 1; resize: none; background: transparent; border: 0; padding: 6px; font-family: inherit; font-size: 16px; line-height: 22px; color: hsl(220 14% 93%); outline: none; scrollbar-width: none; margin: 0; }
+.cbox textarea:focus-visible { outline: none; }
+.cbox textarea::placeholder { color: hsl(240 6% 66% / .5); }
+.cbox .r2 { margin-top: 4px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid rgb(255 255 255 / .06); padding: 6px; }
+.cbox .r2.dimmed { opacity: .7; }
+.cbox .l, .cbox .r { display: flex; align-items: center; gap: 4px; min-width: 0; position: relative; }
+.lvl, .open { display: flex; height: 28px; flex: none; align-items: center; gap: 4px; border-radius: 8px; border: 0; background: none; padding: 0 8px; font-size: 12px; color: hsl(240 6% 66%); transition: background .15s, color .15s; }
+.lvl:hover, .lvl[aria-expanded="true"], .open:hover { background: rgb(255 255 255 / .05); color: hsl(220 14% 93%); }
+.lvl[data-level="deep"] { color: #c4b5fd; }
+.lvl[data-level="fast"] { color: #7dd3fc; }
+.lvl span, .open span { font-weight: 500; }
+.lvl svg { width: 14px; height: 14px; }
+.lvl .c svg, .open svg { width: 12px; height: 12px; opacity: .6; }
+.open img { width: 14px; height: 14px; border-radius: 50%; display: block; }
+.menu { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 14; width: 256px; max-width: calc(100cqw - 44px); background: hsl(240 8% 6.5%); border: 1px solid hsl(240 6% 15%); border-radius: 10px; padding: 4px; box-shadow: 0 12px 32px rgb(0 0 0 / .6); display: none; flex-direction: column; }
+.menu[data-open="1"] { display: flex; }
+.menu button { display: flex; align-items: flex-start; gap: 10px; border: 0; background: none; border-radius: 6px; padding: 8px; text-align: left; color: hsl(220 14% 93%); }
+.menu button:hover { background: hsl(240 6% 15%); }
+.menu .words { flex: 1; min-width: 0; }
+.menu b { display: block; font-size: 14px; font-weight: 400; }
+.menu small { display: block; font-size: 12px; line-height: 1.375; color: hsl(240 6% 66%); }
+.menu svg { margin-top: 2px; color: hsl(240 6% 66%); }
+.menu .tick svg { color: hsl(220 14% 93%); }
+.sug { display: flex; height: 32px; min-width: 100px; flex: none; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 8px; background: hsl(350 89% 60%); padding: 0 12px; font-size: 13px; font-weight: 600; color: #fff; transition: background .15s; }
+.sug:hover { background: hsl(350 89% 60% / .9); }
+.sug[disabled] { opacity: .5; pointer-events: none; }
+.sug .up svg { margin-left: -3px; }
+`;
+	var PEEK_PX = 5;
+	var NUDGE_PX = 2;
+	var JUST_OPENED_MS = 2e3;
+	var InChat = class {
+		doc;
+		win;
+		on;
+		cardHost;
+		cardWrap;
+		boxHost;
+		boxWrap;
+		view = {
+			card: { kind: "none" },
+			box: {
+				show: false,
+				busy: false
+			}
+		};
+		cardKey = "";
+		openSet = null;
+		openFollow = new Set();
+		measures = [];
+		level = "normal";
+		cardError = null;
+		boxError = null;
+		field = null;
+		sug = null;
+		lvl = null;
+		menu = null;
+		row2 = null;
+		boxErr = null;
+		wasCard = false;
+		wasBox = false;
+		watching = false;
+		typing = false;
+		boxRoot = null;
+		stuck = false;
+		cardPlacedFor = null;
+		match = null;
+		hasMessages = null;
+		listless = null;
+		matchSince = 0;
+		dockWrap = null;
+		cardShown = "";
+		boxFor = null;
+		constructor(doc, win, on, level = "normal") {
+			this.doc = doc;
+			this.win = win;
+			this.on = on;
+			this.level = isLevel(level) ? level : "normal";
+			[this.cardHost, this.cardWrap] = this.shadow("card");
+			[this.boxHost, this.boxWrap, this.boxRoot] = this.shadow("box");
+			this.buildBox();
+			for (const type of [
+				"keydown",
+				"keypress",
+				"keyup"
+			]) this.boxHost.addEventListener(type, (e) => e.stopPropagation());
+		}
+		shadow(part) {
+			const host = this.doc.createElement("rizzbot-connect-inchat");
+			host.setAttribute("data-part", part);
+			const root = closedShadow(host);
+			const style = this.doc.createElement("style");
+			style.textContent = CSS;
+			root.appendChild(style);
+			const wrap = this.doc.createElement("div");
+			wrap.className = "wrap";
+			root.appendChild(wrap);
+			return [
+				host,
+				wrap,
+				root
+			];
+		}
+		el(tag, cls, text) {
+			const n = this.doc.createElement(tag);
+			if (cls) n.className = cls;
+			if (text !== void 0) n.textContent = text;
+			return n;
+		}
+		icon(name, cls) {
+			const s = this.el("span", cls);
+			if (!cls) s.style.display = "contents";
+			s.innerHTML = ICON[name];
+			return s;
+		}
+		spinner() {
+			return this.icon("loader", "spin");
+		}
+		button(cls, label, press) {
+			const b = this.el("button", cls);
+			b.type = "button";
+			b.setAttribute("aria-label", label);
+			b.addEventListener("click", press);
+			return b;
+		}
+		mark() {
+			const img = this.el("img", "mark");
+			img.src = LOGO;
+			img.alt = "RizzBot";
+			return img;
+		}
+		words(into, text, msgs) {
+			for (const p of paragraphs(text)) {
+				const el = this.el("p");
+				el.append(...pieceNodes(this.doc, p, msgs));
+				into.append(el);
+			}
+			return into;
+		}
+		render(view, errors = {}, match = null, hasMessages = null) {
+			this.view = view;
+			if (match !== this.match) this.matchSince = this.win.performance.now();
+			this.match = match;
+			this.hasMessages = hasMessages;
+			this.cardError = errors.card ?? null;
+			this.boxError = errors.box ?? null;
+			this.draw();
+		}
+		setLevel(level) {
+			const next = isLevel(level) ? level : "normal";
+			if (next === this.level) return;
+			this.level = next;
+			this.drawLevel();
+		}
+		boxText() {
+			return this.field?.value ?? "";
+		}
+		clearBox() {
+			this.setBox("");
+		}
+		setBox(text) {
+			if (!this.field || this.field.value === text) return;
+			this.field.value = text;
+			this.grow();
+			this.face();
+		}
+		draw() {
+			const parts = chatParts(this.doc, this.win.location.pathname);
+			const stick = atBottom(parts?.scroller ?? null);
+			const msgs = parts && this.view.card.kind === "drafts" ? chatMessages(parts.list) : [];
+			const key = JSON.stringify([
+				this.view.card,
+				this.cardError,
+				this.view.card.kind === "drafts" && this.openSet === this.view.card.drafts.id,
+				msgs.length,
+				msgs[msgs.length - 1]?.text ?? ""
+			]);
+			if (key !== this.cardKey) {
+				this.cardKey = key;
+				this.cardWrap.textContent = "";
+				this.measures = [];
+				const card = this.buildCard(this.view.card, msgs);
+				const v = this.view.card;
+				const shown = v.kind === "none" ? "" : `${this.match}|${v.kind}|${v.kind === "drafts" ? v.drafts.id : ""}`;
+				if (card && shown !== this.cardShown) {
+					card.classList.add("enter");
+					card.addEventListener("animationend", (e) => {
+						if (e.target === card) card.classList.remove("enter");
+					});
+				}
+				this.cardShown = shown;
+				if (card) this.cardWrap.appendChild(card);
+				if (this.cardHost.isConnected) this.entranceOver();
+			}
+			this.face();
+			this.place();
+			this.measure();
+			if (stick && parts?.scroller) parts.scroller.scrollTop = parts.scroller.scrollHeight;
+		}
+		measure() {
+			for (const m of this.measures) m();
+		}
+		buildCard(v, msgs) {
+			if (v.kind === "none") return null;
+			const block = this.el("div", "block");
+			if (v.kind === "drafting") {
+				const w = this.el("div", "working");
+				const what = this.el("div", "what");
+				what.append(this.spinner(), this.doc.createTextNode(stageWords(v.stage)));
+				const track = this.el("div", "track");
+				track.append(this.el("div", "sweep"));
+				w.append(what, track);
+				block.append(w);
+				return block;
+			}
+			if (v.kind !== "drafts") {
+				const lone = this.el("div", "lone");
+				const line = this.el("span", "state-line");
+				if (v.kind === "connect") {
+					line.append(this.mark(), this.doc.createTextNode("Connect RizzBot to see her drafts here"));
+					const b = this.button("cta", "Connect RizzBot", () => this.on.onConnect());
+					b.textContent = "Connect";
+					lone.append(line, b);
+				} else if (v.kind === "import") {
+					line.append(this.mark(), this.doc.createTextNode(`${v.name} is not in RizzBot yet`));
+					const b = this.button("cta", `Import ${v.name}`, () => this.on.onImport());
+					b.textContent = `Import ${v.name}`;
+					lone.append(line, b);
+				} else {
+					line.append(this.spinner(), this.doc.createTextNode(`Importing ${v.name}`));
+					lone.append(line);
+				}
+				block.append(lone);
+				return block;
+			}
+			const d = v.drafts;
+			const card = this.el("div", "card");
+			if (d.hold) card.append(this.holdRow(d.hold));
+			const pending = d.grading;
+			d.lines.forEach((line, i) => card.append(this.row(d, line, v.sending, pending, i === d.lines.length - 1)));
+			const side = v.sending ? `sending ${Math.min(v.sending.done + 1, v.sending.of)} of ${v.sending.of}` : v.working ? v.working : pending && !d.lines.every((l) => l.grade) ? "grading" : null;
+			const sideEl = () => {
+				const s = this.el("span", "side");
+				s.append(this.spinner(), this.doc.createTextNode(side));
+				return s;
+			};
+			if (d.ask) {
+				const talk = this.el("div", "talk");
+				talk.append(this.el("div", "mine", d.ask));
+				if (d.words) {
+					const ans = this.el("div", "ans");
+					ans.append(this.mark(), this.words(this.el("div"), d.words, msgs));
+					talk.append(ans);
+				}
+				if (side) talk.append(sideEl());
+				card.append(talk);
+			} else if (d.words) {
+				const open = this.openSet === d.id;
+				const bar = this.el("div", "bar");
+				bar.setAttribute("data-open", open ? "1" : "0");
+				const top = this.el("div", "top");
+				const lab = this.button("lab", open ? "fold RizzBot's words" : "read RizzBot's words", () => {
+					this.openSet = open ? null : d.id;
+					this.draw();
+				});
+				lab.setAttribute("aria-expanded", String(open));
+				lab.append(this.doc.createTextNode(workedWords(d.worked)), this.icon("right"));
+				top.append(lab);
+				if (side) top.append(sideEl());
+				bar.append(top);
+				if (open) bar.append(this.words(this.el("div", "full"), d.words, msgs));
+				card.append(bar);
+			} else if (side) {
+				const foot = this.el("div", "foot");
+				foot.append(sideEl());
+				card.append(foot);
+			}
+			if (this.cardError) card.append(this.el("p", "err", this.cardError));
+			block.append(card);
+			return block;
+		}
+		holdRow(h) {
+			const { icon, tone } = HOLD[h.kind];
+			const row = this.el("div", "hold");
+			const hi = this.icon(icon, "hi");
+			hi.style.color = `hsl(${tone})`;
+			const hb = this.el("div", "hb");
+			const call = this.el("span", "call", h.title.toLowerCase());
+			call.style.color = `hsl(${tone})`;
+			call.style.borderColor = `hsl(${tone} / 0.65)`;
+			hb.append(call);
+			if (h.why) hb.append(this.el("span", "because", h.why));
+			row.append(hi, hb);
+			return row;
+		}
+		row(d, line, sending, pending, last) {
+			const busy = sending?.line === line.index;
+			const row = this.el("div", `rowd${sending && !busy ? " dim" : ""}${last ? " last" : ""}`);
+			const ctl = this.el("span", "ctl");
+			const plane = this.button("plane", busy ? "sending" : "send this line on Tinder", () => this.on.onSend(d.id, line));
+			plane.title = "Send on Tinder";
+			plane.append(busy ? this.spinner() : this.icon("send"));
+			if (sending) plane.disabled = true;
+			ctl.append(plane);
+			if (line.why) {
+				const info = this.hoverOnly(this.button("seat", "why this line", () => {}));
+				info.append(this.icon("info"));
+				const pop = this.el("div", "pop");
+				pop.setAttribute("role", "tooltip");
+				pop.append(this.el("p", "lbl", "Why this line"), this.el("p", "why", line.why));
+				ctl.append(info, pop);
+			}
+			const bubs = this.el("div", "bubs");
+			const drawn = bubblesOf(line.text).map((b, j) => this.el("div", `bub${busy && j < sending.done ? " gone" : ""}`, b));
+			bubs.append(...drawn);
+			if (line.her && line.then && drawn.length) this.followUp(bubs, drawn[drawn.length - 1], `${d.id}:${line.index}`, line.her, line.then);
+			row.append(ctl, bubs);
+			if (line.grade) {
+				const hex = CHESS_HEX[line.grade.rating] ?? "#a1a1aa";
+				const seat = this.hoverOnly(this.button("seat g", line.grade.word, () => {}));
+				const img = this.el("img");
+				img.src = CHESS_ICON[line.grade.rating] ?? "";
+				img.alt = line.grade.word;
+				img.style.filter = `drop-shadow(0 0 6px ${hex}55)`;
+				seat.append(img);
+				const pop = this.el("div", "pop g");
+				pop.setAttribute("role", "tooltip");
+				const p = this.el("p");
+				const b = this.el("b", void 0, `${line.grade.word}.`);
+				b.style.color = hex;
+				p.append(b);
+				if (line.grade.we) p.append(this.doc.createTextNode(` ${line.grade.we}`));
+				pop.append(p);
+				row.append(seat, pop);
+			} else if (pending) {
+				const seat = this.el("span", "seat g");
+				seat.title = "grading";
+				seat.append(this.spinner());
+				row.append(seat);
+			}
+			return row;
+		}
+		hoverOnly(b) {
+			b.addEventListener("click", () => b.blur());
+			return b;
+		}
+		followUp(bubs, anchor, key, her, then) {
+			const lines = (t) => t.split("\n").map((b) => b.trim()).filter(Boolean);
+			const thenLines = lines(then);
+			if (!thenLines.length) return;
+			const reveal = this.el("div", "fu-reveal still");
+			const inner = this.el("div");
+			const flow = this.el("div", "fu-flow");
+			flow.append(this.el("div", "fu-if", "if she says"), ...lines(her).map((b) => this.el("div", "bub her", b)));
+			const rowEl = this.el("div", "fu-row");
+			const f = this.el("div", "bub fu-then");
+			f.setAttribute("role", "button");
+			f.tabIndex = 0;
+			f.append(this.el("span", "fu-skin"), this.el("span", "fu-text", thenLines[0]));
+			rowEl.append(f, ...thenLines.slice(1).map((b) => this.el("div", "bub fu-late", b)));
+			inner.append(flow, rowEl);
+			reveal.append(inner);
+			const set = (open) => {
+				reveal.setAttribute("data-open", String(open));
+				f.setAttribute("aria-expanded", String(open));
+				f.setAttribute("aria-label", open ? "hide her likely reply and your next message" : "show her likely reply and your next message");
+			};
+			set(this.openFollow.has(key));
+			const toggle = () => {
+				const open = !this.openFollow.has(key);
+				if (open) this.openFollow.add(key);
+				else this.openFollow.delete(key);
+				const scroller = chatParts(this.doc, this.win.location.pathname)?.scroller ?? null;
+				const stick = atBottom(scroller);
+				reveal.classList.remove("still");
+				set(open);
+				if (stick && scroller) for (const ms of [
+					120,
+					240,
+					340
+				]) this.win.setTimeout(() => scroller.scrollTop = scroller.scrollHeight, ms);
+			};
+			const hint = (on) => reveal.setAttribute("data-hint", String(on));
+			const zone = this.el("span", "fu-zone");
+			zone.setAttribute("aria-hidden", "true");
+			for (const t of [zone, f]) {
+				t.addEventListener("click", toggle);
+				t.addEventListener("pointerenter", (e) => {
+					if (e.pointerType === "mouse") hint(true);
+				});
+				t.addEventListener("pointerleave", () => hint(false));
+			}
+			f.addEventListener("keydown", (e) => {
+				if (e.key === "Enter" || e.key === " ") {
+					e.preventDefault();
+					toggle();
+				}
+			});
+			anchor.append(zone);
+			bubs.append(reveal);
+			this.measures.push(() => {
+				const op = f.offsetParent;
+				if (!op || !anchor.isConnected || !f.offsetWidth || !f.offsetHeight) return;
+				const pr = op.getBoundingClientRect();
+				const ar = anchor.getBoundingClientRect();
+				const left = ar.left - pr.left - op.clientLeft + 10;
+				const top = ar.top - pr.top - op.clientTop + 8;
+				const w = Math.max(8, ar.width - 20);
+				const h = ar.height - 8 + PEEK_PX;
+				f.style.setProperty("--fu-tx", `${(left - f.offsetLeft).toFixed(2)}px`);
+				f.style.setProperty("--fu-ty", `${(top - f.offsetTop).toFixed(2)}px`);
+				f.style.setProperty("--fu-sx", (w / f.offsetWidth).toFixed(4));
+				f.style.setProperty("--fu-sy", (h / f.offsetHeight).toFixed(4));
+				f.style.setProperty("--fu-nudge", `${NUDGE_PX}px`);
+				f.setAttribute("data-ready", "true");
+			});
+		}
+		buildBox() {
+			const dock = this.el("div", "dock");
+			this.boxErr = this.el("p", "err");
+			this.boxErr.hidden = true;
+			const box = this.el("div", "cbox");
+			const r1 = this.el("div", "r1");
+			const ta = this.el("textarea");
+			ta.rows = 1;
+			ta.setAttribute("aria-label", "message to RizzBot");
+			ta.placeholder = "ask anything, tweak a line, or press Suggest";
+			ta.addEventListener("input", () => {
+				this.grow();
+				this.face();
+			});
+			ta.addEventListener("keydown", (e) => {
+				if (e.key === "Enter" && !e.isComposing && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+					e.preventDefault();
+					if (ta.value.trim()) this.press();
+				}
+			});
+			this.field = ta;
+			r1.append(ta);
+			const r2 = this.el("div", "r2");
+			this.row2 = r2;
+			const left = this.el("div", "l");
+			const lvl = this.button("lvl", "answer level", () => this.toggleMenu());
+			lvl.title = "how hard RizzBot thinks";
+			this.lvl = lvl;
+			const menu = this.el("div", "menu");
+			menu.setAttribute("role", "menu");
+			this.menu = menu;
+			const open = this.button("open", "open her in RizzBot", () => this.on.onOpen());
+			open.title = "open her in RizzBot";
+			const logo = this.el("img");
+			logo.src = LOGO;
+			logo.alt = "";
+			open.append(logo, this.el("span", void 0, "Open in RizzBot"), this.icon("out"));
+			left.append(lvl, menu, open);
+			const right = this.el("div", "r");
+			const sug = this.button("sug", "Suggest the next line", () => this.press());
+			this.sug = sug;
+			right.append(sug);
+			r2.append(left, right);
+			box.append(r1, r2);
+			dock.append(this.boxErr, box);
+			const dockWrap = this.el("div", "dockwrap");
+			dockWrap.addEventListener("animationend", (e) => {
+				if (e.target === dockWrap) dockWrap.classList.remove("enter");
+			});
+			dockWrap.append(dock);
+			this.dockWrap = dockWrap;
+			this.boxWrap.append(dockWrap);
+			this.drawLevel();
+			this.doc.addEventListener("pointerdown", (e) => {
+				if (this.menu?.getAttribute("data-open") === "1" && e.target !== this.boxHost) this.toggleMenu(false);
+			}, true);
+		}
+		press() {
+			if (!this.field || this.view.box.busy) return;
+			const text = this.field.value.trim();
+			if (text) this.on.onAsk(text, this.level);
+			else this.on.onSuggest(this.level);
+		}
+		toggleMenu(open = this.menu?.getAttribute("data-open") !== "1") {
+			if (!this.menu || !this.lvl) return;
+			this.menu.setAttribute("data-open", open ? "1" : "0");
+			this.lvl.setAttribute("aria-expanded", String(open));
+		}
+		drawLevel() {
+			if (!this.lvl || !this.menu) return;
+			const cur = LEVELS.find((l) => l.id === this.level);
+			this.lvl.textContent = "";
+			this.lvl.setAttribute("data-level", cur.id);
+			this.lvl.setAttribute("aria-label", `answer level: ${cur.label}`);
+			this.lvl.append(this.icon(cur.icon), this.el("span", void 0, cur.label), this.icon("chev", "c"));
+			this.menu.textContent = "";
+			for (const l of LEVELS) {
+				const b = this.button("", l.label, () => {
+					this.level = l.id;
+					this.on.onLevel(l.id);
+					this.drawLevel();
+					this.toggleMenu(false);
+				});
+				b.setAttribute("role", "menuitem");
+				const words = this.el("span", "words");
+				words.append(this.el("b", void 0, l.label), this.el("small", void 0, l.about));
+				b.append(this.icon(l.icon), words);
+				if (l.id === this.level) b.append(this.icon("check", "tick"));
+				this.menu.append(b);
+			}
+		}
+		grow() {
+			const ta = this.field;
+			if (!ta) return;
+			ta.style.height = "auto";
+			ta.style.height = ta.value ? `${Math.min(ta.scrollHeight, 144)}px` : `34px`;
+		}
+		face() {
+			const sug = this.sug;
+			if (!sug || !this.field) return;
+			const busy = this.view.box.busy;
+			const has = !!this.field.value.trim();
+			const face = busy ? "busy" : has ? "send" : "suggest";
+			if (sug.getAttribute("data-face") !== face) {
+				sug.setAttribute("data-face", face);
+				sug.textContent = "";
+				if (busy) sug.append(this.spinner());
+				else if (has) sug.append(this.icon("up", "up"), this.el("span", void 0, "Send"));
+				else sug.append(this.icon("spark"), this.el("span", void 0, "Suggest"));
+				sug.setAttribute("aria-label", has ? "send to RizzBot" : "Suggest the next line");
+				sug.title = has ? "send to RizzBot (enter)" : "Suggest the next line";
+			}
+			sug.disabled = busy;
+			this.row2?.classList.toggle("dimmed", busy);
+			if (this.boxErr) {
+				this.boxErr.hidden = !this.boxError;
+				this.boxErr.textContent = this.boxError ?? "";
+			}
+		}
+		place() {
+			const parts = chatParts(this.doc, this.win.location.pathname);
+			if ((parts?.id ?? null) !== this.match) {
+				if (this.cardHost.isConnected) this.cardHost.remove();
+				if (this.boxHost.isConnected) this.boxHost.remove();
+				this.wasCard = this.wasBox = false;
+				this.typing = false;
+				if (parts && !this.telling) {
+					this.telling = true;
+					try {
+						this.on.onChat();
+					} finally {
+						this.telling = false;
+					}
+				}
+				return;
+			}
+			const wantCard = !!parts && this.view.card.kind !== "none";
+			const wantBox = !!parts && this.view.box.show;
+			if (this.cardHost.isConnected) this.stuck = atBottom(parts?.scroller ?? null);
+			if (this.boxHost.isConnected) this.typing = this.boxRoot?.activeElement === this.field;
+			const stick = this.wasCard ? this.stuck : atBottom(parts?.scroller ?? null);
+			let moved = false;
+			if (wantBox) {
+				if (parts.row.previousSibling !== this.boxHost) {
+					if (this.boxFor !== parts.id && this.dockWrap) {
+						const wrap = this.dockWrap;
+						wrap.classList.remove("enter");
+						wrap.offsetWidth;
+						wrap.classList.add("enter");
+						this.win.setTimeout(() => wrap.classList.remove("enter"), 420);
+						if (stick) this.holdFoot(parts.id, 300);
+					}
+					this.boxFor = parts.id;
+					parts.row.before(this.boxHost);
+					moved = true;
+					this.grow();
+					const active = this.doc.activeElement;
+					if (this.typing && (!active || active === this.doc.body)) this.field?.focus();
+				}
+			} else {
+				if (this.boxHost.isConnected) this.boxHost.remove();
+				this.boxFor = null;
+			}
+			const foot = !!parts && !parts.log;
+			if (!foot) this.listless = null;
+			if (wantCard && foot && !this.footNow(parts.id)) {
+				if (this.cardHost.isConnected) this.cardHost.remove();
+			} else if (wantCard) {
+				if (this.cardWrap.getAttribute("data-foot") !== (foot ? "1" : "0")) this.cardWrap.setAttribute("data-foot", foot ? "1" : "0");
+				if (!foot) {
+					if (parts.log.nextSibling !== this.cardHost) {
+						parts.log.after(this.cardHost);
+						moved = true;
+						const first = this.cardPlacedFor !== parts.id;
+						this.cardPlacedFor = parts.id;
+						if (stick || first && this.win.performance.now() - this.matchSince < JUST_OPENED_MS) this.holdFoot(parts.id, 300);
+					}
+				} else {
+					const before = wantBox ? this.boxHost : parts.row;
+					if (before.previousSibling !== this.cardHost) {
+						before.before(this.cardHost);
+						moved = true;
+					}
+				}
+			} else if (this.cardHost.isConnected) this.cardHost.remove();
+			if (moved) this.measure();
+			if (moved && this.cardHost.isConnected) this.entranceOver();
+			if (moved && stick && parts?.scroller) parts.scroller.scrollTop = parts.scroller.scrollHeight;
+			this.wasCard = this.cardHost.isConnected;
+			this.wasBox = this.boxHost.isConnected;
+		}
+		telling = false;
+		entranceOver() {
+			const block = this.cardWrap.querySelector(".block.enter");
+			if (block) this.win.setTimeout(() => block.classList.remove("enter"), 420);
+		}
+		footNow(id) {
+			if (this.hasMessages === false) return true;
+			const now = this.win.performance.now();
+			if (this.listless?.id !== id) this.listless = {
+				id,
+				since: now
+			};
+			return now - this.listless.since >= (this.hasMessages ? inchatTiming.footKnownMs : inchatTiming.footMs);
+		}
+		holdFoot(match, ms) {
+			const until = this.win.performance.now() + ms;
+			const foot = () => {
+				const p = chatParts(this.doc, this.win.location.pathname);
+				if (p?.id === match && p.scroller) p.scroller.scrollTop = p.scroller.scrollHeight;
+				return this.win.performance.now() < until;
+			};
+			const frame = () => {
+				if (foot()) this.win.requestAnimationFrame(frame);
+			};
+			this.win.requestAnimationFrame(frame);
+			this.win.setTimeout(foot, ms + 20);
+		}
+		watch() {
+			if (this.watching) return;
+			this.watching = true;
+			this.field?.addEventListener("focus", () => this.typing = true);
+			let queued = false;
+			const obs = new this.win.MutationObserver(() => {
+				if (queued) return;
+				queued = true;
+				this.win.setTimeout(() => {
+					queued = false;
+					this.place();
+				}, 0);
+			});
+			const root = this.doc.body ?? this.doc.documentElement;
+			obs.observe(root, {
+				childList: true,
+				subtree: true
+			});
+			this.win.setInterval(() => {
+				this.place();
+				this.measure();
+			}, inchatTiming.clockMs);
+			this.win.addEventListener("resize", () => this.measure());
+			this.place();
+		}
+		mounted() {
+			return {
+				card: this.wasCard && this.cardHost.isConnected,
+				box: this.wasBox && this.boxHost.isConnected
+			};
+		}
+	};
+	function stageWords(stage) {
+		const t = (stage ?? "").trim();
+		if (!t || /^drafting( replies)?$/i.test(t)) return "Drafting replies";
+		return t.charAt(0).toUpperCase() + t.slice(1);
+	}
+	function workedWords(seconds) {
+		if (!seconds || seconds < 1) return "Why these";
+		if (seconds < 60) return `Worked for ${seconds}s`;
+		const m = Math.floor(seconds / 60);
+		return seconds % 60 ? `Worked for ${m}m ${seconds % 60}s` : `Worked for ${m}m`;
 	}
 	var ROW = /^\/app\/messages\/([0-9a-f]{48})\/?$/;
 	function matchOfLink(a, base) {
@@ -5911,11 +7002,206 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 			win.removeEventListener("popstate", check);
 		};
 	}
+	var sendTiming = {
+		typeMs: 1500,
+		showMs: 4e3,
+		confirmMs: 2e4,
+		gapMs: 100,
+		dryMs: 700,
+		clearMs: 1e3,
+		pollMs: 40
+	};
+	var sleep = (win, ms) => new Promise((r) => win.setTimeout(r, ms));
+	async function until(win, test, ms) {
+		const t0 = win.performance.now();
+		for (;;) {
+			if (test()) return true;
+			if (win.performance.now() - t0 > ms) return false;
+			await sleep(win, sendTiming.pollMs);
+		}
+	}
+	function typeInto(win, field, text) {
+		const set = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set;
+		field.focus();
+		if (set) set.call(field, text);
+		else field.value = text;
+		field.dispatchEvent(new win.Event("input", { bubbles: true }));
+	}
+	var same = (a, b) => a.normalize("NFC").replace(/\s+/g, " ").trim() === b.normalize("NFC").replace(/\s+/g, " ").trim();
+	async function sendBubbles(deps, bubbles, onStep, opts = {}) {
+		const { doc, win } = deps;
+		const parts = () => chatParts(doc, win.location.pathname);
+		const first = parts();
+		if (!first) return {
+			ok: false,
+			sent: 0,
+			unsure: false,
+			why: "Tinder's chat is not ready. Open her chat and try again."
+		};
+		const of = bubbles.length;
+		const went = (n) => n ? `${n} of ${of} went out.` : "Nothing was sent.";
+		const takeBack = (text) => {
+			const p = parts();
+			if (p && p.field.value.includes(text)) typeInto(win, p.field, "");
+		};
+		for (let i = 0; i < of; i++) {
+			const text = bubbles[i].trim();
+			const stopped = (why, unsure = false) => ({
+				ok: false,
+				sent: i,
+				unsure,
+				why
+			});
+			const t = parts();
+			if (!t || t.id !== first.id) return stopped(`You left her chat. ${went(i)}`);
+			if (t.field.value) return stopped(`Tinder's message field has your own text in it. Send or clear it first. ${went(i)}`);
+			onStep({
+				n: i + 1,
+				of,
+				phase: "typing"
+			});
+			const shownBefore = ownBubbles(t.list, text);
+			const answeredBefore = deps.answered(first.id);
+			typeInto(win, t.field, text);
+			if (!await until(win, () => {
+				const p = parts();
+				return !!p && p.id === first.id && p.field.value === text && !p.send.disabled;
+			}, sendTiming.typeMs)) {
+				takeBack(text);
+				return stopped(`Tinder did not take the text. ${went(i)}`);
+			}
+			if (opts.dry) {
+				await sleep(win, sendTiming.dryMs);
+				takeBack(text);
+				if (!await until(win, () => parts()?.field.value === "", sendTiming.clearMs)) return stopped("Dry run: Tinder's field could not be cleared. Clear it yourself before you do anything else.");
+				onStep({
+					n: i + 1,
+					of,
+					phase: "sent"
+				});
+				continue;
+			}
+			const ready = parts();
+			if (!ready || ready.id !== first.id || ready.field.value !== text || ready.send.disabled) {
+				takeBack(text);
+				return stopped(`Tinder's chat changed while the message was being typed. ${went(i)}`);
+			}
+			ready.send.click();
+			onStep({
+				n: i + 1,
+				of,
+				phase: "sending"
+			});
+			const answered = () => deps.answersSince(first.id, answeredBefore).some((a) => same(a, text));
+			if (!await until(win, () => {
+				if (answered()) return true;
+				const p = parts();
+				return !!p && p.id === first.id && (p.field.value === "" || ownBubbles(p.list, text) > shownBefore);
+			}, sendTiming.showMs)) {
+				const p = parts();
+				if (p && p.id === first.id && p.field.value === text) {
+					takeBack(text);
+					return stopped(`Tinder did not send it. ${went(i)}`);
+				}
+				return stopped(`Message ${i + 1} of ${of} may have gone out: Tinder did not confirm it. Check the chat before you send anything else.`, true);
+			}
+			if (!await until(win, answered, sendTiming.confirmMs)) return stopped(`Message ${i + 1} of ${of} may have gone out: Tinder did not confirm it. Check the chat before you send anything else.`, true);
+			onStep({
+				n: i + 1,
+				of,
+				phase: "sent"
+			});
+			if (i < of - 1) await sleep(win, sendTiming.gapMs);
+		}
+		return {
+			ok: true,
+			dry: opts.dry === true
+		};
+	}
+	var NOTHING = {
+		card: { kind: "none" },
+		box: {
+			show: false,
+			busy: false
+		}
+	};
+	function inChatView(s) {
+		switch (s.offer.kind) {
+			case "connect": return {
+				card: { kind: "connect" },
+				box: {
+					show: false,
+					busy: false
+				}
+			};
+			case "import": return {
+				card: {
+					kind: "import",
+					name: s.offer.name
+				},
+				box: {
+					show: false,
+					busy: false
+				}
+			};
+			case "importing": return {
+				card: {
+					kind: "importing",
+					name: s.offer.name
+				},
+				box: {
+					show: false,
+					busy: false
+				}
+			};
+			case "in": break;
+			default: return NOTHING;
+		}
+		const box = {
+			show: true,
+			busy: s.drafting || !!s.sending
+		};
+		if (s.sending && s.shown) return {
+			card: {
+				kind: "drafts",
+				drafts: s.shown,
+				sending: s.sending,
+				working: null
+			},
+			box
+		};
+		const d = s.behind ? null : s.answer?.drafts ?? null;
+		if (d && d.id !== s.staleSet) return {
+			card: {
+				kind: "drafts",
+				drafts: d,
+				sending: null,
+				working: s.drafting ? s.answer?.job?.stage ?? "drafting" : null
+			},
+			box
+		};
+		if (s.drafting) return {
+			card: {
+				kind: "drafting",
+				stage: s.answer?.job?.stage ?? null
+			},
+			box
+		};
+		return {
+			card: { kind: "none" },
+			box
+		};
+	}
 	var tinder_exports = __exportAll({
 		SYNC_CHUNK: () => SYNC_CHUNK,
+		behindTiming: () => behindTiming,
 		start: () => start,
 		timing: () => timing
 	});
+	var LEVELS_KEY = "tinder.levels";
+	var DRY_KEY = "tinder.dryRun";
+	var URL_POLL_MS = 150;
+	var behindTiming = { maxMs: 45e3 };
 	var timing = {
 		firstSyncMs: 2500,
 		minGapMs: 5e3,
@@ -5944,6 +7230,45 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 		let followed = null;
 		const historyAt = new Map();
 		const drafts = new DraftsWatch(() => createApi(host), () => refresh());
+		let sending = null;
+		const stale = new Map();
+		const seenSends = new Map();
+		const behind = new Map();
+		const landed = new WeakMap();
+		const starting = new Set();
+		const cardError = new Map();
+		const boxError = new Map();
+		const boxText = new Map();
+		let boxOf = matchFromPath(win.location.pathname);
+		const levels = () => {
+			const v = host.get(LEVELS_KEY, {});
+			return v && typeof v === "object" ? v : {};
+		};
+		const levelOf = (match) => match ? levels()[match] ?? "normal" : "normal";
+		const inchat = new InChat(doc, win, {
+			onSend: (setId, line) => void runSend(setId, line),
+			onSuggest: (level) => void runStart(level, null),
+			onAsk: (text, level) => void runStart(level, text),
+			onConnect: () => showConnect(),
+			onImport: () => {
+				const open = matchFromPath(win.location.pathname);
+				if (open) pressImport(open);
+			},
+			onLevel: (level) => {
+				const open = matchFromPath(win.location.pathname);
+				if (!open) return;
+				const all = { ...levels() };
+				if (level === "normal") delete all[open];
+				else all[open] = level;
+				host.set(LEVELS_KEY, all);
+			},
+			onChat: () => chatChanged(),
+			onOpen: () => {
+				const open = matchFromPath(win.location.pathname);
+				const slug = open ? badges.get(open)?.slug : null;
+				if (slug) host.openTab(girlUrl(createApi(host).origin, slug));
+			}
+		}, levelOf(boxOf));
 		let syncing = false;
 		let syncTimer = null;
 		let lastSync = 0;
@@ -6020,6 +7345,11 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 					for (const b of chunk) {
 						sent.set(b.id, b.version);
 						if (b.ev.history) historyAt.set(b.id, Date.now());
+						const lag = behind.get(b.id);
+						if (lag && lag.synced === null && b.version >= lag.version) {
+							lag.synced = Date.now();
+							drafts.refresh(b.id, { tinder_match: b.id }, true);
+						}
 						const badge = readBadge(r.badges?.[b.id]);
 						if (!badge) continue;
 						const was = badges.get(b.id);
@@ -6096,10 +7426,9 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 				});
 			}
 		}
-		function idle() {
+		function offer() {
 			const open = matchFromPath(win.location.pathname);
-			const origin = createApi(host).origin;
-			const offer = pillFor({
+			return offerFor({
 				connected: createApi(host).connected(),
 				onHerChat: !!open,
 				group: !!open && capture.isGroup(open),
@@ -6109,67 +7438,163 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 				fullProfile: !!open && capture.hasFullProfile(open),
 				graceOver: Date.now() - openedAt > timing.graceMs
 			});
-			switch (offer.kind) {
-				case "hidden": return { kind: "hidden" };
-				case "connect": return {
-					kind: "pill",
-					label: "Connect RizzBot",
-					onClick: showConnect
-				};
-				case "checking": return {
-					kind: "pill",
-					label: "Checking RizzBot",
-					busy: true
-				};
-				case "reading": return {
-					kind: "pill",
-					label: "Reading her profile",
-					busy: true
-				};
-				case "import": return {
-					kind: "pill",
-					label: `Import ${offer.name}`,
-					onClick: () => open && pressImport(open)
-				};
-				case "importing": {
-					const slug = offer.slug;
-					return slug ? {
-						kind: "pill",
-						label: `Importing ${offer.name}`,
-						title: "Press to open her in RizzBot",
-						onClick: () => host.openTab(girlUrl(origin, slug))
-					} : {
-						kind: "pill",
-						label: `Importing ${offer.name}`,
-						busy: true
-					};
+		}
+		function drawInChat() {
+			const open = matchFromPath(win.location.pathname);
+			const o = offer();
+			if (open && o.kind === "in") drafts.refresh(open, { tinder_match: open });
+			const answer = open ? drafts.get(open) : void 0;
+			if (answer && !landed.has(answer)) landed.set(answer, Date.now());
+			if (open) {
+				const sends = capture.sentCount(open);
+				const seen = seenSends.get(open);
+				seenSends.set(open, sends);
+				if (seen !== void 0 && sends > seen) {
+					behind.set(open, {
+						since: Date.now(),
+						had: answer,
+						version: capture.matchVersion(open),
+						synced: null
+					});
+					if (answer?.drafts) stale.set(open, answer.drafts.id);
 				}
-				case "in": {
-					if (open) drafts.refresh(open, { tinder_match: open });
-					const chip = open ? dropdown.pill(open, { tinder_match: open }, origin) : null;
-					if (chip) return chip;
-					const label = draftsLabel(open ? drafts.get(open) : void 0);
-					if (label) return {
-						kind: "pill",
-						label,
-						busy: true,
-						title: "Press to open her in RizzBot",
-						onClick: () => host.openTab(girlUrl(origin, offer.slug))
-					};
-					return {
-						kind: "pill",
-						ok: true,
-						label: `${offer.name} is in RizzBot`,
-						title: "Press to open her in RizzBot",
-						onClick: () => host.openTab(girlUrl(origin, offer.slug))
-					};
+				const b = behind.get(open);
+				if (b) {
+					if (b.synced !== null && !!answer && answer !== b.had && (landed.get(answer) ?? 0) >= b.synced || Date.now() - b.since > behindTiming.maxMs) behind.delete(open);
 				}
 			}
+			const mine = sending && sending.match === open ? sending : null;
+			const note = open ? cardError.get(open) : void 0;
+			inchat.render(inChatView({
+				offer: o,
+				answer,
+				drafting: !!open && (drafts.drafting(open) || starting.has(open)),
+				sending: mine ? {
+					line: mine.line,
+					done: mine.done,
+					of: mine.of
+				} : null,
+				shown: mine ? mine.set : null,
+				staleSet: open ? stale.get(open) ?? null : null,
+				behind: !!open && behind.has(open)
+			}), {
+				card: note && note.set === answer?.drafts?.id ? note.text : null,
+				box: open ? boxError.get(open) ?? null : null
+			}, open, open ? capture.hasMessages(open) : null);
 		}
 		function refresh() {
 			follow();
-			if (held) return;
-			panel.render(idle());
+			drawInChat();
+			if (!held) panel.render({ kind: "hidden" });
+		}
+		async function settle(id) {
+			const until = Date.now() + 8e3;
+			while (Date.now() < until && (inFlight.has(id) || capture.matchVersion(id) !== sent.get(id) && !!capture.evidence(id))) {
+				if (!syncing) scheduleSync(0);
+				await new Promise((r) => win.setTimeout(r, 150));
+			}
+		}
+		async function runStart(level, text) {
+			const open = matchFromPath(win.location.pathname);
+			if (!open || starting.has(open)) return;
+			const who = { tinder_match: open };
+			boxError.delete(open);
+			cardError.delete(open);
+			starting.add(open);
+			refresh();
+			try {
+				await settle(open);
+				const api = createApi(host);
+				const r = text ? await askRizzBot(api, who, text, level, drafts.get(open)?.drafts?.id ?? null) : await pressSuggest(api, who, level);
+				if (r.started) {
+					if (text && matchFromPath(win.location.pathname) === open) inchat.clearBox();
+					boxText.delete(open);
+					drafts.expect(open, who);
+				} else boxError.set(open, r.why === "busy" ? "RizzBot is already working on her. Wait for it to finish." : "RizzBot did not start. Try again.");
+			} catch (e) {
+				boxError.set(open, e instanceof Error ? e.message : "RizzBot could not be reached. Try again.");
+			} finally {
+				starting.delete(open);
+				refresh();
+			}
+		}
+		async function runSend(setId, line) {
+			const open = matchFromPath(win.location.pathname);
+			const answer = open ? drafts.get(open) : void 0;
+			if (!open || !answer?.girl || !answer.drafts || answer.drafts.id !== setId) return;
+			if (sending) {
+				if (sending.match !== open) {
+					cardError.set(open, {
+						set: setId,
+						text: "A line is still going out in another chat. Wait for it to finish."
+					});
+					refresh();
+				}
+				return;
+			}
+			const set = answer.drafts;
+			const girl = answer.girl;
+			const bubbles = bubblesOf(line.text);
+			if (!bubbles.length) return;
+			const dry = host.get(DRY_KEY, false) === true;
+			cardError.delete(open);
+			boxError.delete(open);
+			const going = {
+				match: open,
+				set,
+				line: line.index,
+				done: 0,
+				of: bubbles.length
+			};
+			sending = going;
+			let r;
+			try {
+				refresh();
+				r = await sendBubbles({
+					doc,
+					win,
+					answered: (id) => capture.sentCount(id),
+					answersSince: (id, from) => capture.sendsSince(id, from)
+				}, bubbles, (step) => {
+					going.done = step.phase === "sent" ? step.n : step.n - 1;
+					refresh();
+				}, { dry });
+			} catch {
+				r = {
+					ok: false,
+					sent: going.done,
+					unsure: true,
+					why: "Something went wrong while sending. Check the chat before you send anything else."
+				};
+			} finally {
+				sending = null;
+			}
+			if (r.ok && r.dry) {
+				cardError.set(open, {
+					set: set.id,
+					text: "Dry run: the line was typed into Tinder's field and cleared. Nothing was sent."
+				});
+				return refresh();
+			}
+			if (r.ok) {
+				stale.set(open, set.id);
+				refresh();
+				try {
+					await sendDraft(createApi(host), girl.slug, set, line, "tinder");
+				} catch {}
+				scheduleSync(0);
+				drafts.refresh(open, { tinder_match: open }, true);
+				return;
+			}
+			if (r.sent > 0 || r.unsure) {
+				stale.set(open, set.id);
+				boxError.set(open, r.why);
+				scheduleSync(0);
+			} else cardError.set(open, {
+				set: set.id,
+				text: r.why
+			});
+			refresh();
 		}
 		function follow() {
 			const open = matchFromPath(win.location.pathname);
@@ -6187,13 +7612,6 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 			held = false;
 			refresh();
 		};
-		const dropdown = new DraftsDrop({
-			doc,
-			api: () => createApi(host),
-			watch: drafts,
-			app: "tinder",
-			onChange: () => refresh()
-		});
 		let askingToConnect = false;
 		function showConnect() {
 			held = true;
@@ -6400,16 +7818,41 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 			}
 			drawChips();
 		}
+		let dryMenu = null;
+		const drawDryMenu = () => {
+			if (dryMenu !== null) host.unmenu(dryMenu);
+			const on = host.get(DRY_KEY, false) === true;
+			dryMenu = host.menu(on ? "Tinder Send: dry run is ON (types, does not send). Press to switch off" : "Tinder Send: dry run is off. Press to switch on", () => {
+				host.set(DRY_KEY, !on);
+				drawDryMenu();
+			});
+		};
+		let seenHref = win.location.href;
+		function chatChanged() {
+			if (win.location.href === seenHref) return;
+			seenHref = win.location.href;
+			openedAt = Date.now();
+			followed = null;
+			const now = matchFromPath(win.location.pathname);
+			if (boxOf) {
+				const kept = inchat.boxText();
+				if (kept.trim()) boxText.set(boxOf, kept);
+				else boxText.delete(boxOf);
+				boxError.delete(boxOf);
+			}
+			inchat.setBox(now ? boxText.get(now) ?? "" : "");
+			inchat.setLevel(levelOf(now));
+			boxOf = now;
+			if (!panel.isWorking()) held = false;
+			refresh();
+			win.setTimeout(refresh, timing.graceMs + 100);
+		}
 		const onReady = () => {
 			marks.watch();
+			inchat.watch();
+			drawDryMenu();
 			refresh();
-			onUrlChange(win, () => {
-				openedAt = Date.now();
-				followed = null;
-				if (!panel.isWorking()) held = false;
-				refresh();
-				win.setTimeout(refresh, timing.graceMs + 100);
-			});
+			onUrlChange(win, chatChanged, URL_POLL_MS);
 			win.setTimeout(refresh, timing.graceMs + 100);
 			win.addEventListener("focus", () => {
 				if (askingToConnect && createApi(host).connected()) {
@@ -6491,6 +7934,7 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 		if (typeof m?.storage !== "string" || !/^[a-z][a-z0-9]*\.$/.test(m.storage)) out.push(`${at}: storage must be a key prefix like "ig." or "tinder."`);
 		if (!Array.isArray(m?.network) || !m.network.every((f) => typeof f === "string" && /^[\w.-]+$/.test(f))) out.push(`${at}: network must list file names in the folder ([] for none)`);
 		if (m?.requests !== void 0 && m.requests !== "none") out.push(`${at}: requests is "none" (a passive site) or left out`);
+		if (m?.presses !== void 0 && !(Array.isArray(m.presses) && m.presses.length > 0 && m.presses.every((f) => typeof f === "string" && /^[\w-]+\.ts$/.test(f)))) out.push(`${at}: presses must list .ts file names in the folder, or be left out`);
 		if (m?.testUrls !== void 0) {
 			const res = Array.isArray(m.matches) ? m.matches.flatMap((p) => {
 				try {
