@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.24.0
+// @version      1.25.0
 // @author       rizzbotdev
-// @description  Bring girls into RizzBot from the sites you use in your browser. Instagram: add her from her profile, with your chat, and draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a status badge on every match and chat, chats synced by themselves, one-press import, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
+// @description  Bring girls into RizzBot from the sites you use in your browser. Instagram: add her from her profile, with your chat, and draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
 // @icon         https://rizzbotproject.vercel.app/icon.png
 // @homepageURL  https://github.com/rizzbotdev/rizzbot-connect
@@ -466,7 +466,7 @@
 		id: "tinder",
 		name: "Tinder",
 		matches: ["https://tinder.com/*"],
-		description: "Tinder: a status badge on every match and chat, chats synced by themselves, one-press import, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.",
+		description: "Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.",
 		storage: "tinder.",
 		network: ["hook.ts"],
 		requests: "none",
@@ -1657,20 +1657,20 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		}
 		return `/api/connect/drafts?${q.join("&")}`;
 	}
-	var str$3 = (v) => typeof v === "string" && v.trim() ? v : null;
+	var str$4 = (v) => typeof v === "string" && v.trim() ? v : null;
 	function readGrade(v) {
 		const g = v;
 		const g2 = g;
 		const r = typeof g?.rating === "number" && Number.isInteger(g.rating) && g.rating >= 1 && g.rating <= 10 ? g.rating : null;
 		return r ? {
 			rating: r,
-			word: str$3(g.word) ?? String(r),
-			we: str$3(g2?.we)?.trim() ?? null
+			word: str$4(g.word) ?? String(r),
+			we: str$4(g2?.we)?.trim() ?? null
 		} : null;
 	}
 	function readFollowUp(her, then) {
-		const h = str$3(her)?.trim();
-		const t = str$3(then)?.trim();
+		const h = str$4(her)?.trim();
+		const t = str$4(then)?.trim();
 		return h && t ? {
 			her: h,
 			then: t
@@ -1682,40 +1682,40 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 	function readDrafts(raw) {
 		const r = raw ?? {};
 		const g = r.girl;
-		const girl = g && str$3(g.slug) ? {
-			slug: str$3(g.slug),
-			name: str$3(g.name) ?? str$3(g.slug)
+		const girl = g && str$4(g.slug) ? {
+			slug: str$4(g.slug),
+			name: str$4(g.name) ?? str$4(g.slug)
 		} : null;
 		const d = r.drafts;
 		let drafts = null;
-		if (girl && d && str$3(d.id) && Array.isArray(d.lines)) {
+		if (girl && d && str$4(d.id) && Array.isArray(d.lines)) {
 			const lines = d.lines.flatMap((l) => {
 				const o = l;
-				return typeof o?.index === "number" && Number.isInteger(o.index) && o.index >= 0 && str$3(o.text) ? [{
+				return typeof o?.index === "number" && Number.isInteger(o.index) && o.index >= 0 && str$4(o.text) ? [{
 					index: o.index,
 					text: String(o.text),
 					grade: readGrade(o.grade),
-					why: str$3(o.why)?.trim() ?? null,
+					why: str$4(o.why)?.trim() ?? null,
 					...readFollowUp(o.her, o.then)
 				}] : [];
 			});
 			const rt = d.replies_to;
 			const h = d.hold;
 			if (lines.length) drafts = {
-				id: str$3(d.id),
-				created_at: str$3(d.created_at) ?? "",
+				id: str$4(d.id),
+				created_at: str$4(d.created_at) ?? "",
 				lines,
-				words: str$3(d.thoughts)?.trim() ?? null,
-				ask: str$3(d.ask)?.trim() ?? null,
+				words: str$4(d.thoughts)?.trim() ?? null,
+				ask: str$4(d.ask)?.trim() ?? null,
 				worked: typeof d.worked === "number" && Number.isInteger(d.worked) && d.worked >= 1 ? d.worked : null,
-				replies_to: rt && str$3(rt.kind) ? {
-					kind: str$3(rt.kind),
-					what: str$3(rt.what) ?? ""
+				replies_to: rt && str$4(rt.kind) ? {
+					kind: str$4(rt.kind),
+					what: str$4(rt.what) ?? ""
 				} : null,
-				hold: h && str$3(h.title) ? {
+				hold: h && str$4(h.title) ? {
 					kind: h.kind === "react" || h.kind === "wait" ? h.kind : "no_reply",
-					title: str$3(h.title),
-					why: str$3(h.why) ?? ""
+					title: str$4(h.title),
+					why: str$4(h.why) ?? ""
 				} : null,
 				grading: d.grading === true,
 				graded: d.graded === true || lines.some((l) => l.grade)
@@ -1727,9 +1727,9 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			drafts,
 			drafting: r.drafting === true,
 			lastFrom: r.last_from === "him" || r.last_from === "her" ? r.last_from : null,
-			job: j && str$3(j.kind) ? {
-				kind: str$3(j.kind),
-				stage: str$3(j.stage)?.trim() ?? null
+			job: j && str$4(j.kind) ? {
+				kind: str$4(j.kind),
+				stage: str$4(j.stage)?.trim() ?? null
 			} : null
 		};
 	}
@@ -1743,7 +1743,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		const o = r ?? {};
 		return o.started === true ? { started: true } : {
 			started: false,
-			why: str$3(o.why) ?? "busy"
+			why: str$4(o.why) ?? "busy"
 		};
 	};
 	async function pressSuggest(api, who, level) {
@@ -2177,7 +2177,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 	var PAYLOAD_MARK = "__rizzbot_instagram__";
 	var isObj$3 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 	var arr$1 = (v) => Array.isArray(v) ? v : [];
-	var str$2 = (v, max = 4e3) => typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
+	var str$3 = (v, max = 4e3) => typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
 	var num = (v) => typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && /^\d+$/.test(v) ? Number(v) : null;
 	var get = (o, ...path) => path.reduce((acc, k) => isObj$3(acc) ? acc[k] : void 0, o);
 	function isCdnUrl(u) {
@@ -2219,15 +2219,15 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 	}
 	function musicOf(raw) {
 		const asset = get(arr$1(raw.story_music_stickers)[0], "music_asset_info") ?? get(raw, "clips_metadata", "music_info", "music_asset_info") ?? get(raw, "music_metadata", "music_info", "music_asset_info");
-		const title = str$2(get(asset, "title"), 200);
-		const artist = str$2(get(asset, "display_artist"), 200);
+		const title = str$3(get(asset, "title"), 200);
+		const artist = str$3(get(asset, "display_artist"), 200);
 		if (title && artist) return `${title} by ${artist}`;
 		return title ?? artist;
 	}
 	function mentionsOf(raw) {
 		const names = new Set();
 		const add = (v) => {
-			const s = str$2(v, 60);
+			const s = str$3(v, 60);
 			if (s && /^[A-Za-z0-9._]{1,30}$/.test(s)) names.add(s.toLowerCase());
 		};
 		for (const m of arr$1(raw.reel_mentions)) add(get(m, "user", "username"));
@@ -2236,10 +2236,10 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		return [...names].slice(0, 20);
 	}
 	function locationOf(raw) {
-		return str$2(get(raw, "location", "name"), 200) ?? str$2(get(arr$1(raw.story_locations)[0], "location", "name"), 200);
+		return str$3(get(raw, "location", "name"), 200) ?? str$3(get(arr$1(raw.story_locations)[0], "location", "name"), 200);
 	}
 	function linkOf(raw) {
-		const u = str$2(get(arr$1(raw.story_link_stickers)[0], "story_link", "url"), 500);
+		const u = str$3(get(arr$1(raw.story_link_stickers)[0], "story_link", "url"), 500);
 		return u && /^https?:\/\//.test(u) ? u : null;
 	}
 	function idOf$1(raw) {
@@ -2256,16 +2256,16 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			id: idOf$1(s) ?? `${id}-${i + 1}`,
 			kind: kindOf$1(s) === "video" ? "video" : "photo",
 			image: mediaImage(s),
-			alt: str$2(s.accessibility_caption, 500)
+			alt: str$3(s.accessibility_caption, 500)
 		})).slice(0, 20);
 		return {
 			id,
-			code: str$2(raw.code, 40),
+			code: str$3(raw.code, 40),
 			takenAt: num(raw.taken_at),
 			kind,
 			image: mediaImage(raw) ?? slides[0]?.image ?? null,
-			alt: str$2(raw.accessibility_caption, 500),
-			caption: str$2(get(raw, "caption", "text"), 2200),
+			alt: str$3(raw.accessibility_caption, 500),
+			caption: str$3(get(raw, "caption", "text"), 2200),
 			location: locationOf(raw),
 			music: musicOf(raw),
 			mentions: mentionsOf(raw),
@@ -2284,9 +2284,9 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 	function toUser(raw) {
 		if (!isObj$3(raw)) return null;
 		const id = raw.pk ?? raw.id;
-		const username = str$2(raw.username, 30);
+		const username = str$3(raw.username, 30);
 		if (typeof id !== "string" && typeof id !== "number" || !username) return null;
-		const links = [...arr$1(raw.bio_links).map((l) => str$2(get(l, "url"), 500)), str$2(raw.external_url, 500)].filter((u) => !!u && /^https?:\/\//.test(u));
+		const links = [...arr$1(raw.bio_links).map((l) => str$3(get(l, "url"), 500)), str$3(raw.external_url, 500)].filter((u) => !!u && /^https?:\/\//.test(u));
 		const pic = [
 			get(raw, "hd_profile_pic_url_info", "url"),
 			raw.profile_pic_url_hd,
@@ -2296,10 +2296,10 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		return {
 			id: String(id),
 			username: username.toLowerCase(),
-			fullName: str$2(raw.full_name, 100),
-			biography: str$2(raw.biography, 1e3),
+			fullName: str$3(raw.full_name, 100),
+			biography: str$3(raw.biography, 1e3),
 			links: [...new Set(links)].slice(0, 10),
-			category: str$2(raw.category, 100) ?? str$2(raw.category_name, 100),
+			category: str$3(raw.category, 100) ?? str$3(raw.category_name, 100),
 			followers: num(raw.follower_count) ?? num(get(raw, "edge_followed_by", "count")),
 			following: num(raw.following_count) ?? num(get(raw, "edge_follow", "count")),
 			postCount: num(raw.media_count) ?? num(get(raw, "edge_owner_to_timeline_media", "count")),
@@ -2317,7 +2317,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		const cover = [get(raw, "cover_media", "cropped_image_version", "url"), get(raw, "cover_media", "full_image_version", "url")].find(isCdnUrl) ?? null;
 		return {
 			id,
-			title: str$2(raw.title, 100) ?? "",
+			title: str$3(raw.title, 100) ?? "",
 			cover
 		};
 	}
@@ -2840,7 +2840,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		}
 	};
 	var isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-	var str$1 = (v) => typeof v === "string" && v.trim() ? v.trim() : null;
+	var str$2 = (v) => typeof v === "string" && v.trim() ? v.trim() : null;
 	var idStr = (v) => v != null && /^\d{1,40}$/.test(String(v)) ? String(v) : null;
 	var CONTENT_KINDS = {
 		SlideMessageImageContent: "photo",
@@ -2859,10 +2859,10 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		const xma = isObj(content.xma) ? content.xma : {};
 		let path = "";
 		try {
-			const url = str$1(xma.target_url);
+			const url = str$2(xma.target_url);
 			if (url) path = new URL(url, "https://www.instagram.com").pathname;
 		} catch {}
-		const own = str$1(content.xma_text_body) ?? str$1(node.text_body) ?? "";
+		const own = str$2(content.xma_text_body) ?? str$2(node.text_body) ?? "";
 		if (/^\/stories\//.test(path)) {
 			if (xma.is_quoted === true) return {
 				text: own,
@@ -2908,12 +2908,12 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 	}
 	function slideMessageOf(node, viewerFbid, herIgid = null) {
 		if (!isObj(node)) return null;
-		const id = str$1(node.message_id);
+		const id = str$2(node.message_id);
 		const sender = idStr(node.sender_fbid);
 		const ts = Number(node.timestamp_ms);
 		if (!id || id.length > ID_MAX || !sender || !Number.isFinite(ts) || ts <= 0) return null;
 		const content = isObj(node.content) ? node.content : {};
-		const type = str$1(content.__typename) ?? "";
+		const type = str$2(content.__typename) ?? "";
 		if (type === "SlideMessageAdminText") return null;
 		let mine;
 		if (viewerFbid) mine = sender === viewerFbid;
@@ -2929,13 +2929,13 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			unsent: true
 		};
 		else if (type === "SlideMessageText") {
-			const words = str$1(content.text_body) ?? str$1(node.text_body);
+			const words = str$2(content.text_body) ?? str$2(node.text_body);
 			if (!words) return null;
 			body = { text: words };
 		} else if (type === "SlideMessageXMAContent") body = shareOf(content, node);
 		else {
 			const kind = CONTENT_KINDS[type];
-			const own = str$1(node.text_body);
+			const own = str$2(node.text_body);
 			body = kind ? {
 				text: own ?? "",
 				media: { kind }
@@ -3048,7 +3048,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			th.group = t.is_group === true || users.length > 1;
 			const u = users.length === 1 ? users[0] : null;
 			const id = u ? idStr(u.pk) ?? idStr(u.id) : null;
-			const username = u ? str$1(u.username)?.toLowerCase() : null;
+			const username = u ? str$2(u.username)?.toLowerCase() : null;
 			th.her = id && username && HANDLE.test(username) ? {
 				id,
 				username
@@ -3085,7 +3085,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			const fresh = [];
 			for (const e of Array.isArray(conn.edges) ? conn.edges : []) {
 				const n = isObj(e) && isObj(e.node) ? e.node : null;
-				const id = n ? str$1(n.message_id) : null;
+				const id = n ? str$2(n.message_id) : null;
 				if (!n || !id) continue;
 				if (!th.nodes.has(id) && !fresh.includes(id)) fresh.push(id);
 				th.nodes.set(id, n);
@@ -3101,7 +3101,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 	};
 	function edgeIds(conn) {
 		return (Array.isArray(conn.edges) ? conn.edges : []).flatMap((e) => {
-			const id = isObj(e) && isObj(e.node) ? str$1(e.node.message_id) : null;
+			const id = isObj(e) && isObj(e.node) ? str$2(e.node.message_id) : null;
 			return id ? [id] : [];
 		});
 	}
@@ -4763,40 +4763,174 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 .blue .dot { background: #3b82f6; }
 .amber .dot { background: #f59e0b; }
 .red .dot { background: #ef4444; }
+.rose .dot { background: #f43f5e; }
 .muted { color: #a1a1aa; }
 .muted .dot { background: #52525b; }
 .spin { width: 8px; height: 8px; border: 2px solid rgb(59 130 246 / .3); border-top-color: #3b82f6; border-radius: 50%; animation: s .8s linear infinite; flex: none; }
 @keyframes s { to { transform: rotate(360deg); } }
-.ring { position: absolute; inset: -4px; border: 3px solid var(--c); border-radius: calc(var(--r) + 4px); box-sizing: border-box; pointer-events: none; }
-.ring.in { inset: 0; border-radius: var(--r); }
-.ring.dash { border-style: dashed; }
-.chip.mini {
-  position: absolute; right: var(--k); bottom: var(--k); width: 24px; height: 24px; padding: 0; gap: 0; justify-content: center;
-  border-radius: 50%; background: var(--c); color: #fff; border: 3px solid var(--bg); box-sizing: border-box; pointer-events: auto; box-shadow: none;
+
+.rz { position: absolute; inset: 0; pointer-events: none; }
+.ln {
+  position: absolute; inset: -6px; border-radius: calc(var(--r) + 6px); padding: var(--w); box-sizing: border-box; overflow: hidden; pointer-events: none;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
 }
-.chip.mini svg { width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
-.chip.mini .spin { width: 9px; height: 9px; border-color: rgb(255 255 255 / .35); border-top-color: #fff; }
+.rz.in .ln { inset: 0; border-radius: var(--r); }
+.rz.round .ln {
+  inset: -5.5px; border-radius: 50%; padding: 0;
+  -webkit-mask: radial-gradient(farthest-side, #0000 calc(100% - var(--w) - .7px), #000 calc(100% - var(--w))); -webkit-mask-composite: source-over; mask-composite: add;
+}
+.rz.round.in .ln { inset: 0; }
+.ln .g { position: absolute; inset: -50%; display: block; }
+.ln.turn .g { animation: rzspin var(--t) linear infinite; }
+.ln.breath { animation: rzbreath 1s ease-in-out infinite; }
+.ln.fade { animation: rzin .45s ease-out 1; }
+@keyframes rzspin { to { transform: rotate(360deg); } }
+@keyframes rzbreath { 50% { opacity: .3; } }
+@keyframes rzin { from { opacity: 0; } }
+@keyframes rzpop { from { transform: scale(.5); opacity: 0; } }
+.bd {
+  position: absolute; right: var(--k); bottom: var(--k); width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  box-sizing: border-box; border: 0; padding: 0; margin: 0; background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5px var(--bg); pointer-events: auto;
+  font: 700 11.5px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased;
+  animation: rzpop .22s cubic-bezier(.32, .72, 0, 1) 1;
+}
+button.bd { cursor: pointer; transition: background .15s, color .15s, filter .15s; }
+button.bd:hover { filter: brightness(1.2); }
+button.bd:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.bd svg { width: 12px; height: 12px; display: block; stroke: currentColor; fill: none; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.bd svg.fill { fill: currentColor; stroke: none; }
+.bd.blue { background: hsl(213 82% 50%); }
+.bd.red { background: hsl(0 74% 50%); }
+.bd.ghost { background: #1f1c1b; color: #bdb6b4; box-shadow: 0 0 0 2.5px var(--bg), inset 0 0 0 1px rgb(255 255 255 / .16); }
+button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5px var(--bg); filter: none; }
+:host-context(a:hover) button.bd.ghost { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5px var(--bg); }
+.bd.dot { width: 11px; height: 11px; right: calc(var(--k) + 5.5px); bottom: calc(var(--k) + 5.5px); background: #f43f5e; }
+.bd.dot::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; }
+/* nothing to show on the corner: only the spot the tooltip hangs on */
+.bd.tip { background: none; box-shadow: none; animation: none; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 `;
-	var TONE = {
-		green: "#22c55e",
-		rose: "#f43f5e",
-		blue: "#3b82f6",
-		amber: "#f59e0b",
-		red: "#ef4444",
-		muted: "#6b7078",
-		grey: "#a1a1aa"
-	};
+	var MINT = "hsl(152 46% 64% / .46)";
+	var GREY = "rgb(255 255 255 / .42)";
+	var ROSE = "hsl(350 89% 62%)";
+	var GREEN = "hsl(152 62% 48%)";
+	var deg = (n) => `${Math.round(n * 100) / 100}deg`;
+	var dashes = (colour) => `repeating-conic-gradient(${colour} 0 3deg,#0000 3deg 9deg)`;
+	var PART = (() => {
+		const stops = [`${MINT} 0 270deg`];
+		let at = 270;
+		for (let a = 273; a < 360; a += 9) {
+			stops.push(`#0000 ${at}deg ${a}deg`, `${GREY} ${a}deg ${a + 3}deg`);
+			at = a + 3;
+		}
+		stops.push(`#0000 ${at}deg`);
+		return `conic-gradient(${stops.join(",")})`;
+	})();
+	function parts(colour, which, of) {
+		const n = Math.max(1, of);
+		const size = 360 / n;
+		const gap = n > 1 ? 5 : 0;
+		const stops = [];
+		let at = 0;
+		for (let k = 0; k < n; k++) {
+			if (!which(k)) continue;
+			const from = k * size + gap;
+			const to = (k + 1) * size - gap;
+			stops.push(`#0000 ${deg(at)} ${deg(from)}`, `${colour} ${deg(from)} ${deg(to)}`);
+			at = to;
+		}
+		if (!stops.length) return "none";
+		stops.push(`#0000 ${deg(at)}`);
+		return `conic-gradient(${stops.join(",")})`;
+	}
+	function ringLayers(look) {
+		const of = Math.max(0, Math.floor(look.of ?? 0));
+		const done = Math.max(0, Math.min(Math.floor(look.done ?? 0), of));
+		switch (look.line) {
+			case "synced": return [{
+				w: 1.5,
+				bg: MINT
+			}];
+			case "dashes": return [{
+				w: 1.5,
+				bg: dashes(GREY)
+			}];
+			case "part": return [{
+				w: 1.5,
+				bg: PART
+			}];
+			case "arc": return [{
+				w: 1.5,
+				bg: "rgb(255 255 255 / .1)"
+			}, {
+				w: 1.5,
+				bg: "conic-gradient(#0000 0 40%,rgb(255 255 255 / .78))",
+				turn: 1.3
+			}];
+			case "think": return [{
+				w: 2.5,
+				bg: "hsl(350 89% 62% / .16)"
+			}, {
+				w: 2.5,
+				bg: "conic-gradient(#0000 0 18%,hsl(350 92% 66%) 96%,hsl(350 92% 72%))",
+				turn: 1.6
+			}];
+			case "stages": {
+				const filled = of && done ? deg(360 * done / of) : "";
+				return [{
+					w: 2,
+					bg: dashes("hsl(350 89% 66% / .62)"),
+					turn: 9
+				}, {
+					w: 2,
+					bg: filled ? `conic-gradient(${ROSE} 0 ${filled},#0000 ${filled})` : "none"
+				}];
+			}
+			case "parts": return [
+				{
+					w: 2.5,
+					bg: parts("hsl(152 62% 48% / .24)", () => true, of)
+				},
+				{
+					w: 2.5,
+					bg: parts(GREEN, (k) => k < done, of)
+				},
+				{
+					w: 2.5,
+					bg: parts(GREEN, (k) => k === done, of),
+					breath: true
+				}
+			];
+			case "rose": return [{
+				w: 2,
+				bg: ROSE,
+				fade: true
+			}];
+			case "blue": return [{
+				w: 2,
+				bg: "hsl(213 94% 68%)",
+				fade: true
+			}];
+			case "red": return [{
+				w: 2,
+				bg: "hsl(0 84% 63%)",
+				fade: true
+			}];
+		}
+	}
 	var ICON$1 = {
-		check: ["M20 6 9 17l-5-5"],
-		plus: ["M12 5v14", "M5 12h14"],
-		down: ["M12 5v14", "m19 12-7 7-7-7"],
-		alert: ["M12 8v5", "M12 17h.01"],
-		chat: ["M7.9 20A9 9 0 1 0 4 16.1L2 22z"],
-		clock: ["M12 7v5l3 2"],
-		eye: ["M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z", "M10 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0"]
+		plus: { d: ["M12 5v14", "M5 12h14"] },
+		alert: { d: ["M12 7v6", "M12 17h.01"] },
+		eye: { d: ["M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z", "M10 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0"] },
+		clock: { d: ["M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18", "M12 7.5V12l3 2"] },
+		pause: { d: ["M9 6v12", "M15 6v12"] },
+		heart: {
+			d: ["M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"],
+			fill: true
+		}
 	};
 	var SVG_NS = "http://www.w3.org/2000/svg";
+	var countText = (n) => n > 9 ? "9+" : String(Math.max(0, Math.floor(n)));
 	var Marks = class {
 		doc;
 		find;
@@ -4872,7 +5006,9 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 				const style = t.style ?? DEFAULT_STYLE;
 				if (live.host.getAttribute("style") !== style) live.host.setAttribute("style", style);
 				if (live.host.parentElement !== t.node || live.host !== t.node.lastElementChild) t.node.appendChild(live.host);
-				this.draw(live, spec, t.ring);
+				live.click = spec.onClick;
+				if (t.ring && spec.ring) this.drawRing(live, spec, spec.ring, t.ring);
+				else this.drawChip(live, spec);
 			}
 			for (const h of Array.from(this.hosts)) {
 				if (keep.has(h)) continue;
@@ -4896,86 +5032,137 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 			const live = {
 				host,
 				wrap,
+				shape: "",
 				sig: "",
-				click: void 0
+				click: void 0,
+				fills: [],
+				corner: null
 			};
 			this.live.set(node, live);
 			this.hosts.add(host);
 			return live;
 		}
-		draw(live, spec, ring) {
-			live.click = spec.onClick;
+		pressable(el, live) {
+			el.type = "button";
+			el.addEventListener("pointerdown", (e) => e.stopPropagation());
+			el.addEventListener("mousedown", (e) => e.stopPropagation());
+			el.addEventListener("click", (e) => {
+				e.preventDefault();
+				e.stopPropagation();
+				live.click?.();
+			});
+		}
+		drawChip(live, spec) {
 			const sig = signatureOf([
+				"chip",
 				spec.label,
 				spec.tone,
 				spec.title ?? "",
 				!!spec.busy,
-				!!spec.onClick,
-				spec.icon ?? "",
-				!!spec.dashed,
-				ring ? [
-					ring.radius,
-					!!ring.inset,
-					ring.bg ?? "",
-					ring.corner ?? -3
-				] : null
+				!!spec.onClick
 			]);
 			if (sig === live.sig) return;
 			live.sig = sig;
+			live.shape = "chip";
+			live.fills = [];
+			live.corner = null;
+			live.wrap.removeAttribute("style");
+			live.wrap.removeAttribute("class");
 			const chip = this.doc.createElement(spec.onClick ? "button" : "span");
-			const parts = [];
-			if (ring) {
-				const r = this.doc.createElement("span");
-				r.className = `ring${ring.inset ? " in" : ""}${spec.dashed ? " dash" : ""}`;
-				parts.push(r);
-				chip.className = `chip mini ${spec.tone}`;
-				if (spec.busy) {
-					const sp = this.doc.createElement("span");
-					sp.className = "spin";
-					chip.appendChild(sp);
-				} else if (spec.icon) {
+			chip.className = `chip ${spec.tone}`;
+			const dot = this.doc.createElement("span");
+			dot.className = spec.busy ? "spin" : "dot";
+			chip.appendChild(dot);
+			const text = this.doc.createElement("span");
+			text.textContent = spec.label;
+			chip.appendChild(text);
+			if (spec.title) chip.title = spec.title;
+			if (spec.onClick) this.pressable(chip, live);
+			live.wrap.replaceChildren(chip);
+		}
+		drawRing(live, spec, look, ring) {
+			const badge = look.badge;
+			const layers = ringLayers(look);
+			const title = spec.title ? `${spec.label}. ${spec.title}` : spec.label;
+			const count = badge?.kind === "count" ? countText(badge.n) : "";
+			const shape = signatureOf([
+				"ring",
+				look.line,
+				badge ? [badge.kind, badge.kind === "icon" ? [badge.icon, badge.tone] : 0] : 0,
+				!!spec.onClick,
+				ring.radius,
+				!!ring.round,
+				!!ring.inset,
+				ring.bg ?? "",
+				ring.corner ?? -3
+			]);
+			const sig = signatureOf([
+				shape,
+				title,
+				spec.label,
+				count,
+				layers.map((l) => l.bg)
+			]);
+			if (sig === live.sig) return;
+			live.sig = sig;
+			if (shape !== live.shape) {
+				live.shape = shape;
+				live.wrap.className = `rz${ring.round ? " round" : ""}${ring.inset ? " in" : ""}`;
+				live.wrap.setAttribute("style", `--r:${Math.max(0, ring.radius)}px;--bg:${ring.bg ?? "#111"};--k:${ring.inset ? 5 : ring.corner ?? -3}px`);
+				live.fills = [];
+				const made = [];
+				for (const l of layers) {
+					const line = this.doc.createElement("span");
+					line.className = `ln${l.turn ? " turn" : ""}${l.breath ? " breath" : ""}${l.fade ? " fade" : ""}`;
+					line.setAttribute("style", `--w:${ring.round ? l.w : Math.max(1, Math.round(l.w))}px${l.turn ? `;--t:${l.turn}s` : ""}`);
+					const fill = this.doc.createElement("span");
+					fill.className = "g";
+					line.appendChild(fill);
+					live.fills.push(fill);
+					made.push(line);
+				}
+				const pressable = !!spec.onClick && !!badge;
+				const corner = this.doc.createElement(pressable ? "button" : "span");
+				if (!badge) corner.className = "bd tip";
+				else if (badge.kind === "dot") corner.className = "bd dot";
+				else if (badge.kind === "count") {
+					corner.className = "bd";
+					const n = this.doc.createElement("span");
+					n.className = "n";
+					n.setAttribute("aria-hidden", "true");
+					corner.appendChild(n);
+				} else {
+					corner.className = badge.tone === "rose" ? "bd" : `bd ${badge.tone}`;
 					const svg = this.doc.createElementNS(SVG_NS, "svg");
 					svg.setAttribute("viewBox", "0 0 24 24");
 					svg.setAttribute("aria-hidden", "true");
-					for (const d of ICON$1[spec.icon]) {
+					if (ICON$1[badge.icon].fill) svg.setAttribute("class", "fill");
+					for (const d of ICON$1[badge.icon].d) {
 						const path = this.doc.createElementNS(SVG_NS, "path");
 						path.setAttribute("d", d);
 						svg.appendChild(path);
 					}
-					chip.appendChild(svg);
+					corner.appendChild(svg);
 				}
 				const sr = this.doc.createElement("span");
 				sr.className = "sr";
-				sr.textContent = spec.label;
-				chip.appendChild(sr);
-				live.wrap.setAttribute("style", `position:absolute;inset:0;--c:${TONE[spec.tone]};--r:${Math.max(0, ring.radius)}px;--bg:${ring.bg ?? "#111"};--k:${ring.inset ? 5 : ring.corner ?? -3}px`);
-			} else {
-				live.wrap.removeAttribute("style");
-				chip.className = `chip ${spec.tone}`;
-				const dot = this.doc.createElement("span");
-				dot.className = spec.busy ? "spin" : "dot";
-				chip.appendChild(dot);
-				const text = this.doc.createElement("span");
-				text.textContent = spec.label;
-				chip.appendChild(text);
+				corner.appendChild(sr);
+				if (pressable) this.pressable(corner, live);
+				live.corner = corner;
+				live.wrap.replaceChildren(...made, corner);
 			}
-			chip.title = spec.title ? `${spec.label}. ${spec.title}` : spec.label;
-			if (!ring) chip.title = spec.title ?? "";
-			if (!ring && !spec.title) chip.removeAttribute("title");
-			if (spec.onClick) {
-				chip.type = "button";
-				const stop = (e) => {
-					e.preventDefault();
-					e.stopPropagation();
-				};
-				chip.addEventListener("pointerdown", (e) => e.stopPropagation());
-				chip.addEventListener("mousedown", (e) => e.stopPropagation());
-				chip.addEventListener("click", (e) => {
-					stop(e);
-					live.click?.();
-				});
-			}
-			live.wrap.replaceChildren(...parts, chip);
+			layers.forEach((l, i) => {
+				const fill = live.fills[i];
+				const style = `background:${l.bg}`;
+				if (fill && fill.getAttribute("style") !== style) fill.setAttribute("style", style);
+			});
+			const corner = live.corner;
+			if (!corner) return;
+			if (corner.title !== title) corner.title = title;
+			const n = corner.querySelector(".n");
+			if (n && n.textContent !== count) n.textContent = count;
+			const sr = corner.querySelector(".sr");
+			if (sr && sr.textContent !== spec.label) sr.textContent = spec.label;
 		}
 	};
 	var IMPORT_VERSION = "connect-2";
@@ -4994,9 +5181,9 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 		return k.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase().replace(/[^a-z_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 24) || "other";
 	}
 	var obj = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : null;
-	var str = (v) => typeof v === "string" && v ? v : null;
+	var str$1 = (v) => typeof v === "string" && v ? v : null;
 	var arr = (v) => Array.isArray(v) ? v : [];
-	var idOf = (o) => o ? str(o._id) ?? str(o.id) : null;
+	var idOf = (o) => o ? str$1(o._id) ?? str$1(o.id) : null;
 	function legacyId(id) {
 		const m = /([0-9a-f]{24})$/i.exec(typeof id === "string" ? id : "");
 		return m ? m[1].toLowerCase() : null;
@@ -5007,11 +5194,11 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 		const text = cut(typeof o.message === "string" ? o.message : null);
 		const id = legacyId(idOf(o));
 		if (!id && text === null) return null;
-		const type = str(o.type);
+		const type = str$1(o.type);
 		return {
 			id,
-			sender: str(o.from),
-			at: str(o.sent_date) ?? str(o.created_date),
+			sender: str$1(o.from),
+			at: str$1(o.sent_date) ?? str$1(o.created_date),
 			text,
 			kind: type === "gif" ? "gif" : text !== null ? "text" : kindOf(type ?? "other")
 		};
@@ -5032,7 +5219,7 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 		else if (kind === "text") kind = "other";
 		else if (obj(content.gif)) {
 			kind = "gif";
-			text = str(obj(content.gif).url);
+			text = str$1(obj(content.gif).url);
 		}
 		if (!id && text === null) return null;
 		let reactions;
@@ -5043,8 +5230,8 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 		}
 		return {
 			id,
-			sender: str(o.sender_id),
-			at: str(o.created_at),
+			sender: str$1(o.sender_id),
+			at: str$1(o.created_at),
 			text,
 			kind,
 			...reactions ? { reactions } : {}
@@ -5182,7 +5369,7 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 			if (!p) return;
 			const id = idOf(p);
 			if (id && HEX24.test(id) && !r.personId) r.personId = id;
-			if (!r.name && str(p.name)) r.name = str(p.name);
+			if (!r.name && str$1(p.name)) r.name = str$1(p.name);
 			if (looksLikeUser(p)) this.storeUser(p);
 		}
 		storeUser(u) {
@@ -5203,9 +5390,10 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 				return;
 			}
 			if (path === "/v2/matches") return this.onList(d, query.get("message") === "0" ? "new" : "messages");
-			if (path === "/updates") return this.onUpdates(d, str(obj(requestBody)?.last_activity_date), str(top.last_activity_date) ?? str(d.last_activity_date));
+			if (path === "/updates") return this.onUpdates(d, str$1(obj(requestBody)?.last_activity_date), str$1(top.last_activity_date) ?? str$1(d.last_activity_date));
 			if (path === "/v1/chat/channels/query") return this.onChannels(d);
 			if (path === "/v1/chat/channels/messages/query") return this.onHistory(d, obj(requestBody));
+			if (path === "/v1/chat/channels/messages") return this.onChannelSent(d, obj(requestBody));
 			if (path.startsWith("/user/matches/")) return this.onSent(path.slice(14), d);
 			if (path.startsWith("/user/")) {
 				const u = obj(top.results) ?? obj(d.results) ?? obj(d.user) ?? d;
@@ -5225,7 +5413,7 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 				if (o.type === "group_match") r.group = true;
 				r.raw = o;
 				r.listed = kind;
-				r.createdDate = str(o.created_date) ?? r.createdDate;
+				r.createdDate = str$1(o.created_date) ?? r.createdDate;
 				this.person(r, obj(o.person));
 				const raw = arr(o.messages).map(fromLegacy).filter((x) => !!x);
 				const msgs = this.inOrder(raw, false, this.up(raw.length));
@@ -5262,30 +5450,30 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 		onChannels(d) {
 			for (const c of arr(d.channels)) {
 				const o = obj(c);
-				const mid = str(obj(o?.channel_id)?.reference_id);
+				const mid = str$1(obj(o?.channel_id)?.reference_id);
 				if (!o || !mid || !HEX48.test(mid)) continue;
 				const r = this.rec(mid);
 				const parts = arr(o.participants).map(obj).filter(Boolean);
 				if (parts.length > 1) r.group = true;
 				const p = parts[0];
 				if (p) {
-					const pid = str(p.user_id);
+					const pid = str$1(p.user_id);
 					if (pid && HEX24.test(pid) && !r.personId) r.personId = pid;
-					if (!r.name && str(p.name)) r.name = str(p.name);
+					if (!r.name && str$1(p.name)) r.name = str$1(p.name);
 				}
-				const created = str(obj(o.match)?.created_at);
+				const created = str$1(obj(o.match)?.created_at);
 				if (created && !r.createdDate) r.createdDate = created;
 				this.bump(r);
 			}
 		}
 		onHistory(d, req) {
-			const mid = str(obj(obj(d.channel)?.channel_id)?.reference_id) ?? str(obj(req?.channel_id)?.reference_id);
+			const mid = str$1(obj(obj(d.channel)?.channel_id)?.reference_id) ?? str$1(obj(req?.channel_id)?.reference_id);
 			if (!mid || !HEX48.test(mid)) return;
 			const r = this.rec(mid);
 			const parts = arr(obj(d.channel)?.participants).map(obj).filter(Boolean);
 			if (parts.length > 1) r.group = true;
-			if (parts[0] && !r.personId && HEX24.test(str(parts[0].user_id) ?? "")) r.personId = str(parts[0].user_id);
-			if (parts[0] && !r.name) r.name = str(parts[0].name);
+			if (parts[0] && !r.personId && HEX24.test(str$1(parts[0].user_id) ?? "")) r.personId = str$1(parts[0].user_id);
+			if (parts[0] && !r.name) r.name = str$1(parts[0].name);
 			r.history ??= new Map();
 			const raw = arr(d.messages).map((m) => fromChannel(m, this.readReactions)).filter((x) => !!x);
 			const page = seated(raw, true, this.down(raw.length));
@@ -5297,7 +5485,15 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 		onSent(matchId, d) {
 			if (!HEX48.test(matchId)) return;
 			const x = fromLegacy(d);
-			if (!x) return;
+			if (x) this.sentOne(matchId, x);
+		}
+		onChannelSent(d, req) {
+			const matchId = str$1(obj(d.channel_id)?.reference_id) ?? str$1(obj(req?.channel_id)?.reference_id);
+			if (!matchId || !HEX48.test(matchId)) return;
+			const x = fromChannel(d.message, this.readReactions);
+			if (x) this.sentOne(matchId, x);
+		}
+		sentOne(matchId, x) {
 			seated([x], false, this.up(1));
 			const said = this.answered.get(matchId) ?? {
 				total: 0,
@@ -5530,10 +5726,24 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 		"synced",
 		"outdated",
 		"review",
-		"mismatch",
-		"moved-off",
 		"busy"
 	]);
+	var HOLDS = new Set([
+		"no_reply",
+		"react",
+		"wait"
+	]);
+	function readReady(v) {
+		if (!v || typeof v !== "object") return null;
+		const o = v;
+		if (typeof o.id !== "string" || !o.id) return null;
+		if (typeof o.lines !== "number" || !Number.isInteger(o.lines) || o.lines < 1) return null;
+		return {
+			id: o.id,
+			lines: o.lines,
+			hold: HOLDS.has(o.hold) ? o.hold : null
+		};
+	}
 	function readBadge(v) {
 		if (!v || typeof v !== "object") return null;
 		const o = v;
@@ -5543,102 +5753,230 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 		if (typeof o.name === "string" && o.name) b.name = o.name;
 		if (typeof o.added === "number" && o.added > 0) b.added = Math.floor(o.added);
 		if (typeof o.why === "string" && o.why) b.why = o.why;
-		if (typeof o.platform === "string" && o.platform) b.platform = o.platform;
+		if (o.last_from === "him" || o.last_from === "her") b.lastFrom = o.last_from;
+		if (typeof o.last_at === "string" && o.last_at) b.lastAt = o.last_at;
+		const ready = readReady(o.ready);
+		if (ready) b.ready = ready;
 		return b;
 	}
-	var APP = {
-		whatsapp: "WhatsApp",
-		instagram: "Instagram",
-		imessage: "iMessage"
+	var str = (v) => typeof v === "string" && v.trim() ? v : null;
+	var whole = (v) => typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+	function readRuns(v) {
+		const o = v && typeof v === "object" ? v : {};
+		const runs = new Map();
+		for (const x of Array.isArray(o.runs) ? o.runs : []) {
+			const r = x && typeof x === "object" ? x : {};
+			const slug = str(r.slug);
+			const kind = str(r.kind);
+			if (!slug || !kind || runs.has(slug)) continue;
+			const of = whole(r.of);
+			runs.set(slug, {
+				kind,
+				stage: str(r.stage)?.trim() ?? null,
+				done: Math.min(whole(r.done), of),
+				of
+			});
+		}
+		const ended = [];
+		for (const x of Array.isArray(o.ended) ? o.ended : []) {
+			const r = x && typeof x === "object" ? x : {};
+			const slug = str(r.slug);
+			const kind = str(r.kind);
+			if (!slug || !kind || r.status !== "done" && r.status !== "error" && r.status !== "cancelled") continue;
+			ended.push({
+				slug,
+				kind,
+				status: r.status
+			});
+		}
+		return {
+			now: str(o.now),
+			runs,
+			ended
+		};
+	}
+	function runLook(kind) {
+		if (kind === "suggest" || kind === "refine" || kind === "instagram-chat") return "draft";
+		if (kind === "tinder-import" || kind === "instagram-import" || kind === "from-video") return "import";
+		return "other";
+	}
+	var HOLD$1 = {
+		no_reply: {
+			label: "Don't reply",
+			icon: "pause"
+		},
+		react: {
+			label: "Just heart her message",
+			icon: "heart"
+		},
+		wait: {
+			label: "Don't text yet",
+			icon: "clock"
+		}
 	};
-	function chipFor(b, s) {
-		if (s.importing) return {
-			spec: {
+	function ringFor(b, f) {
+		const quiet = (spec) => ({
+			spec,
+			action: null
+		});
+		if (f.sending) {
+			const of = Math.max(1, f.sending.of);
+			const done = Math.max(0, Math.min(f.sending.done, of));
+			return quiet({
+				label: "Sending",
+				tone: "green",
+				busy: true,
+				title: `Bubble ${Math.min(done + 1, of)} of ${of}.`,
+				ring: {
+					line: "parts",
+					done,
+					of
+				}
+			});
+		}
+		const look = f.run ? runLook(f.run.kind) : null;
+		const stage = f.run?.stage ? `${capital(f.run.stage)}.` : null;
+		if (f.importing || look === "import") {
+			const run = look === "import" ? f.run : null;
+			return quiet({
 				label: "Importing",
 				tone: "blue",
 				busy: true,
-				icon: "plus",
-				title: "RizzBot is importing her."
-			},
-			action: null
-		};
-		if (!b) return null;
-		if (s.syncing && (b.kind === "synced" || b.kind === "outdated" || b.kind === "busy")) return {
-			spec: {
-				label: "Syncing",
-				tone: "blue",
-				busy: true,
-				icon: "check",
-				title: "Sending her newest messages to RizzBot."
-			},
-			action: null
-		};
-		switch (b.kind) {
-			case "not-imported": return {
-				spec: {
-					label: "Import",
-					tone: "rose",
-					icon: "plus",
-					dashed: true,
-					title: "Not in RizzBot yet. Open her, then press Import."
-				},
-				action: "import"
-			};
-			case "synced": return {
-				spec: {
-					label: s.tile ? "In RizzBot" : "Synced",
-					tone: "green",
-					icon: "check",
-					title: b.added ? `${capital(plural(b.added, "new message"))} added to RizzBot. Press to open her there.` : "RizzBot has every message. Press to open her there."
-				},
-				action: b.slug ? "open" : null
-			};
-			case "outdated": return {
-				spec: {
-					label: "Outdated",
-					tone: "amber",
-					icon: "down",
-					title: b.why ?? "Tinder has messages RizzBot does not. Open her chat to sync them."
-				},
-				action: null
-			};
-			case "review": return {
-				spec: {
-					label: "Review",
-					tone: "blue",
-					icon: "eye",
-					title: `${b.why ?? "Her Tinder chat is waiting for your review in RizzBot."}${b.slug ? " Press to review it." : ""}`
-				},
-				action: b.slug ? "review" : null
-			};
-			case "mismatch": return {
-				spec: {
-					label: "Mismatch",
-					tone: "red",
-					icon: "alert",
-					title: `${b.why ?? "RizzBot and Tinder disagree about her chat."} Press to review it in RizzBot.`
-				},
-				action: b.slug ? "review" : null
-			};
-			case "moved-off": return {
-				spec: {
-					label: `On ${APP[b.platform ?? ""] ?? "another app"}`,
-					tone: "muted",
-					icon: "chat",
-					title: "Her chat moved off Tinder, so RizzBot Connect leaves it alone."
-				},
-				action: b.slug ? "open" : null
-			};
-			case "busy": return {
-				spec: {
-					label: "Busy",
-					tone: "muted",
-					icon: "clock",
-					title: `${b.why ?? "Something is running for her in RizzBot. Her chat syncs once it ends."}${b.slug ? " Press to open her in RizzBot." : ""}`
-				},
-				action: b.slug ? "open" : null
-			};
+				title: run && stage || "RizzBot is importing her.",
+				ring: {
+					line: "stages",
+					done: run?.done ?? 0,
+					of: run?.of ?? 0
+				}
+			});
 		}
+		if (!b) return null;
+		if (f.drafting || look === "draft") return quiet({
+			label: "Drafting",
+			tone: "rose",
+			busy: true,
+			title: look === "draft" && stage || "RizzBot is writing her drafts.",
+			ring: { line: "think" }
+		});
+		if (f.failed) return quiet({
+			label: "Could not finish",
+			tone: "red",
+			title: f.failed,
+			ring: {
+				line: "red",
+				badge: {
+					kind: "icon",
+					icon: "alert",
+					tone: "red"
+				}
+			}
+		});
+		if (b.kind === "not-imported") return {
+			spec: {
+				label: "Import",
+				tone: "rose",
+				title: "Not in RizzBot yet. Open her, then press Import.",
+				ring: {
+					line: "dashes",
+					badge: {
+						kind: "icon",
+						icon: "plus",
+						tone: "ghost"
+					}
+				}
+			},
+			action: "import"
+		};
+		if (b.kind === "review") return {
+			spec: {
+				label: "Review",
+				tone: "blue",
+				title: `${b.why ?? "Her Tinder chat is waiting for your review in RizzBot."}${b.slug ? " Press to review it." : ""}`,
+				ring: {
+					line: "blue",
+					badge: {
+						kind: "icon",
+						icon: "eye",
+						tone: "blue"
+					}
+				}
+			},
+			action: b.slug ? "review" : null
+		};
+		if (f.ready && !f.behind) {
+			const call = f.ready.hold ? HOLD$1[f.ready.hold] : null;
+			if (call) return quiet({
+				label: call.label,
+				tone: "rose",
+				title: "RizzBot's call. Open her chat to see why.",
+				ring: {
+					line: "rose",
+					badge: {
+						kind: "icon",
+						icon: call.icon,
+						tone: "rose"
+					}
+				}
+			});
+			return quiet({
+				label: `${capital(plural(f.ready.lines, "draft"))} ready`,
+				tone: "rose",
+				title: "Open her chat to see them.",
+				ring: {
+					line: "rose",
+					badge: {
+						kind: "count",
+						n: f.ready.lines
+					}
+				}
+			});
+		}
+		if (look === "other") return quiet({
+			label: "Working",
+			tone: "muted",
+			busy: true,
+			title: stage ?? "RizzBot is working on her.",
+			ring: { line: "arc" }
+		});
+		if (b.kind === "busy") return quiet({
+			label: "Busy",
+			tone: "muted",
+			busy: true,
+			title: b.why ?? "Something is running for her in RizzBot. Her chat syncs once it ends.",
+			ring: { line: "arc" }
+		});
+		if (f.syncing || f.behind) return quiet({
+			label: "Syncing",
+			tone: "blue",
+			busy: true,
+			title: "Sending her newest messages to RizzBot.",
+			ring: { line: "arc" }
+		});
+		if (b.kind === "outdated") return quiet({
+			label: "Outdated",
+			tone: "grey",
+			title: b.why ?? "Tinder has messages RizzBot does not. Open her chat to sync them.",
+			ring: { line: "part" }
+		});
+		const at = b.lastAt ? Date.parse(b.lastAt) : NaN;
+		if (!f.tile && b.slug && b.lastFrom === "her" && Number.isFinite(at) && f.now - at < 6048e5) return {
+			spec: {
+				label: "Your move",
+				tone: "rose",
+				title: "Her message is the newest. Press the dot to draft a reply.",
+				ring: {
+					line: "synced",
+					badge: { kind: "dot" }
+				}
+			},
+			action: "suggest"
+		};
+		return quiet({
+			label: f.tile ? "In RizzBot" : "Synced",
+			tone: "green",
+			title: b.added ? `${capital(plural(b.added, "new message"))} added to RizzBot.` : "RizzBot has every message.",
+			ring: { line: "synced" }
+		});
 	}
 	function girlUrl(origin, slug, review = false) {
 		return `${origin}/chats/${encodeURIComponent(slug)}${review ? "?review=tinder" : ""}`;
@@ -5717,7 +6055,8 @@ button.chip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 		/^\/v1\/chat\/channels\/messages\/query$/,
 		/^\/user\/[0-9a-f]{24}$/,
 		/^\/v2\/profile$/,
-		/^\/user\/matches\/[0-9a-f]{48}$/
+		/^\/user\/matches\/[0-9a-f]{48}$/,
+		/^\/v1\/chat\/channels\/messages$/
 	];
 	function apiTarget(url) {
 		try {
@@ -6207,6 +6546,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		match = null;
 		hasMessages = null;
 		listless = null;
+		footFor = null;
 		matchSince = 0;
 		dockWrap = null;
 		cardShown = "";
@@ -6279,7 +6619,10 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		}
 		render(view, errors = {}, match = null, hasMessages = null) {
 			this.view = view;
-			if (match !== this.match) this.matchSince = this.win.performance.now();
+			if (match !== this.match) {
+				this.matchSince = this.win.performance.now();
+				this.footFor = null;
+			}
 			this.match = match;
 			this.hasMessages = hasMessages;
 			this.cardError = errors.card ?? null;
@@ -6681,6 +7024,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				if (this.boxHost.isConnected) this.boxHost.remove();
 				this.wasCard = this.wasBox = false;
 				this.typing = false;
+				this.footFor = null;
 				if (parts && !this.telling) {
 					this.telling = true;
 					try {
@@ -6718,13 +7062,16 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				if (this.boxHost.isConnected) this.boxHost.remove();
 				this.boxFor = null;
 			}
-			const foot = !!parts && !parts.log;
-			if (!foot) this.listless = null;
-			if (wantCard && foot && !this.footNow(parts.id)) {
+			const going = this.view.card.kind === "drafts" && !!this.view.card.sending;
+			const held = !!parts && this.footFor === parts.id && going;
+			const foot = !!parts && (!parts.log || held);
+			if (!parts || parts.log) this.listless = null;
+			if (wantCard && foot && this.footFor !== parts.id && !this.footNow(parts.id)) {
 				if (this.cardHost.isConnected) this.cardHost.remove();
 			} else if (wantCard) {
 				if (this.cardWrap.getAttribute("data-foot") !== (foot ? "1" : "0")) this.cardWrap.setAttribute("data-foot", foot ? "1" : "0");
 				if (!foot) {
+					this.footFor = null;
 					if (parts.log.nextSibling !== this.cardHost) {
 						parts.log.after(this.cardHost);
 						moved = true;
@@ -6733,13 +7080,17 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 						if (stick || first && this.win.performance.now() - this.matchSince < JUST_OPENED_MS) this.holdFoot(parts.id, 300);
 					}
 				} else {
+					this.footFor = parts.id;
 					const before = wantBox ? this.boxHost : parts.row;
 					if (before.previousSibling !== this.cardHost) {
 						before.before(this.cardHost);
 						moved = true;
 					}
 				}
-			} else if (this.cardHost.isConnected) this.cardHost.remove();
+			} else {
+				if (this.cardHost.isConnected) this.cardHost.remove();
+				this.footFor = null;
+			}
 			if (moved) this.measure();
 			if (moved && this.cardHost.isConnected) this.entranceOver();
 			if (moved && stick && parts?.scroller) parts.scroller.scrollTop = parts.scroller.scrollHeight;
@@ -6829,7 +7180,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 	}
 	var ROW_STYLE = "position:absolute;top:2px;right:10px;z-index:5;pointer-events:auto";
 	var TILE_STYLE = "position:absolute;top:6px;right:6px;z-index:5;pointer-events:auto";
-	var TILE_REACH = 8;
+	var TILE_REACH = 10;
 	var CHECKED = new WeakSet();
 	var AVATAR = new WeakMap();
 	var LOOK = new WeakMap();
@@ -6907,6 +7258,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				style: boxStyle(box, a.getBoundingClientRect(), a),
 				ring: {
 					radius: look.radius,
+					round: look.radius >= box.width / 2 - 1,
 					bg: look.bg,
 					corner: -3
 				}
@@ -7195,6 +7547,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 	var tinder_exports = __exportAll({
 		SYNC_CHUNK: () => SYNC_CHUNK,
 		behindTiming: () => behindTiming,
+		runsTiming: () => runsTiming,
 		start: () => start,
 		timing: () => timing
 	});
@@ -7211,6 +7564,11 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		graceMs: 6e3,
 		uploadMs: 500,
 		importDeadlineMs: 3e5
+	};
+	var runsTiming = {
+		firstMs: 4e3,
+		fastMs: 4e3,
+		idleMs: 3e4
 	};
 	var SYNC_CHUNK = {
 		matches: 250,
@@ -7230,6 +7588,13 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		let followed = null;
 		const historyAt = new Map();
 		const drafts = new DraftsWatch(() => createApi(host), () => refresh());
+		let runs = new Map();
+		let runsNow = null;
+		let runsTimer = null;
+		let runsBusy = false;
+		const failed = new Map();
+		const badgeAt = new Map();
+		const drawn = new Map();
 		let sending = null;
 		const stale = new Map();
 		const seenSends = new Map();
@@ -7306,7 +7671,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const api = createApi(host);
 			if (syncing || !api.connected()) return;
 			if (expireImports()) {
-				drawChips();
+				drawRings();
 				refresh();
 			}
 			const ids = toSend({
@@ -7333,7 +7698,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			syncing = true;
 			lastSync = Date.now();
 			for (const b of batch) inFlight.add(b.id);
-			drawChips();
+			drawRings();
 			let failed = false;
 			try {
 				const queue = chunks(batch);
@@ -7354,6 +7719,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 						if (!badge) continue;
 						const was = badges.get(b.id);
 						badges.set(b.id, badge);
+						badgeAt.set(b.id, Date.now());
 						if (badge.added || was && was.kind !== badge.kind) drafts.refresh(b.id, { tinder_match: b.id }, true);
 						const imp = importing.get(b.id);
 						if (imp && (badge.kind !== "not-imported" && badge.kind !== "busy" || Date.now() - imp.since > timing.importDeadlineMs)) importing.delete(b.id);
@@ -7375,7 +7741,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			} finally {
 				for (const b of batch) inFlight.delete(b.id);
 				syncing = false;
-				drawChips();
+				drawRings();
 				refresh();
 			}
 			if (failed) return scheduleSync(timing.retryMs);
@@ -7402,28 +7768,131 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (cur.length) out.push(cur);
 			return out;
 		}
-		function drawChips() {
+		const seenAt = (a) => {
+			let t = landed.get(a);
+			if (t === void 0) landed.set(a, t = Date.now());
+			return t;
+		};
+		function readyOf(id) {
+			const a = drafts.get(id);
+			let ready = badges.get(id)?.ready ?? null;
+			if (a?.girl && seenAt(a) >= (badgeAt.get(id) ?? 0)) ready = a.drafts ? {
+				id: a.drafts.id,
+				lines: a.drafts.lines.length,
+				hold: a.drafts.hold?.kind ?? null
+			} : null;
+			return ready && stale.get(id) !== ready.id ? ready : null;
+		}
+		function pressRing(id, action) {
+			if (action === "import") return pressImport(id);
+			if (action === "suggest") return void suggestFromList(id);
+			const slug = badges.get(id)?.slug;
+			if (slug) host.openTab(girlUrl(createApi(host).origin, slug, true));
+		}
+		function drawRings() {
 			const connected = createApi(host).connected();
 			const ids = new Set([...badges.keys(), ...importing.keys()]);
-			for (const id of marks.ids()) if (!ids.has(id) || !connected) marks.set(id, null);
+			for (const id of marks.ids()) if (!ids.has(id) || !connected) {
+				marks.set(id, null);
+				drawn.delete(id);
+			}
 			if (!connected) return;
-			const origin = createApi(host).origin;
+			const now = Date.now();
 			for (const id of ids) {
-				const c = chipFor(badges.get(id) ?? null, {
+				const badge = badges.get(id) ?? null;
+				const slug = badge?.slug ?? importing.get(id)?.slug ?? null;
+				const r = ringFor(badge, {
+					tile: capture.listedAs(id) === "new",
 					syncing: inFlight.has(id),
 					importing: importing.has(id),
-					tile: capture.listedAs(id) === "new"
+					run: slug ? runs.get(slug) ?? null : null,
+					drafting: starting.has(id) || drafts.drafting(id),
+					ready: readyOf(id),
+					sending: sending && sending.match === id ? {
+						done: sending.done,
+						of: sending.of
+					} : null,
+					behind: behind.has(id),
+					failed: failed.get(id) ?? null,
+					now
 				});
-				if (!c) {
+				const sig = r ? signatureOf([r.spec, r.action]) : "";
+				if (drawn.get(id) === sig) continue;
+				drawn.set(id, sig);
+				if (!r) {
 					marks.set(id, null);
 					continue;
 				}
-				const slug = badges.get(id)?.slug;
-				const onClick = c.action === "import" ? () => pressImport(id) : c.action === "open" && slug ? () => host.openTab(girlUrl(origin, slug)) : c.action === "review" && slug ? () => host.openTab(girlUrl(origin, slug, true)) : void 0;
+				const action = r.action;
 				marks.set(id, {
-					...c.spec,
-					...onClick ? { onClick } : {}
+					...r.spec,
+					...action ? { onClick: () => pressRing(id, action) } : {}
 				});
+			}
+		}
+		function matchOfSlug(slug) {
+			for (const [id, b] of badges) if (b.slug === slug) return id;
+			for (const [id, imp] of importing) if (imp.slug === slug) return id;
+			return null;
+		}
+		function working() {
+			if (runs.size || importing.size || starting.size) return true;
+			for (const id of badges.keys()) if (drafts.drafting(id)) return true;
+			return false;
+		}
+		function scheduleRuns(delay) {
+			if (runsTimer !== null) win.clearTimeout(runsTimer);
+			runsTimer = win.setTimeout(() => {
+				runsTimer = null;
+				readRunsNow();
+			}, delay ?? (working() ? runsTiming.fastMs : runsTiming.idleMs));
+		}
+		async function readRunsNow() {
+			const api = createApi(host);
+			if (runsBusy || !api.connected() || doc.visibilityState === "hidden") return;
+			runsBusy = true;
+			try {
+				const r = readRuns(await api.call("GET", `/api/connect/runs${runsNow ? `?since=${encodeURIComponent(runsNow)}` : ""}`, void 0, 15e3));
+				runs = r.runs;
+				if (r.now) runsNow = r.now;
+				for (const e of r.ended) runEnded(e);
+			} catch {} finally {
+				runsBusy = false;
+				refresh();
+				scheduleRuns();
+			}
+		}
+		function runEnded(e) {
+			const id = matchOfSlug(e.slug);
+			if (!id) return;
+			const look = runLook(e.kind);
+			if (look === "import") {
+				if (e.status !== "done") importing.delete(id);
+				recheck = true;
+				scheduleSync(0);
+			}
+			if (badges.get(id)?.slug) drafts.refresh(id, { tinder_match: id }, true);
+			if (look === "other") return;
+			if (e.status === "error" && matchFromPath(win.location.pathname) !== id) failed.set(id, look === "import" ? "RizzBot could not import her. Open her chat and press Import again." : "RizzBot could not finish her drafts. Open her chat to try again.");
+			else if (e.status === "done") failed.delete(id);
+		}
+		async function suggestFromList(id) {
+			if (matchFromPath(win.location.pathname) === id) return void runStart(levelOf(id), null);
+			if (starting.has(id)) return;
+			failed.delete(id);
+			starting.add(id);
+			refresh();
+			try {
+				await settle(id);
+				const r = await pressSuggest(createApi(host), { tinder_match: id }, levelOf(id));
+				if (r.started) drafts.expect(id, { tinder_match: id });
+				else if (r.why !== "busy") failed.set(id, "RizzBot did not start her drafts. Open her chat to try again.");
+			} catch (e) {
+				failed.set(id, e instanceof Error ? e.message : "RizzBot could not be reached. Open her chat to try again.");
+			} finally {
+				starting.delete(id);
+				refresh();
+				scheduleRuns(runsTiming.fastMs);
 			}
 		}
 		function offer() {
@@ -7485,6 +7954,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		function refresh() {
 			follow();
 			drawInChat();
+			drawRings();
 			if (!held) panel.render({ kind: "hidden" });
 		}
 		async function settle(id) {
@@ -7500,6 +7970,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const who = { tinder_match: open };
 			boxError.delete(open);
 			cardError.delete(open);
+			failed.delete(open);
 			starting.add(open);
 			refresh();
 			try {
@@ -7516,6 +7987,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			} finally {
 				starting.delete(open);
 				refresh();
+				scheduleRuns(runsTiming.fastMs);
 			}
 		}
 		async function runSend(setId, line) {
@@ -7685,7 +8157,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				slug: null,
 				since: Date.now()
 			});
-			drawChips();
+			drawRings();
 			const api = createApi(host);
 			const title = `Adding ${name}`;
 			const started = Date.now();
@@ -7757,6 +8229,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				});
 				recheck = true;
 				scheduleSync(timing.importRecheckMs);
+				scheduleRuns(runsTiming.fastMs);
 			} else {
 				importing.delete(matchId);
 				if (end.kind === "exists") panel.show({
@@ -7816,7 +8289,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					});
 				}
 			}
-			drawChips();
+			drawRings();
 		}
 		let dryMenu = null;
 		const drawDryMenu = () => {
@@ -7840,6 +8313,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				else boxText.delete(boxOf);
 				boxError.delete(boxOf);
 			}
+			if (now) failed.delete(now);
 			inchat.setBox(now ? boxText.get(now) ?? "" : "");
 			inchat.setLevel(levelOf(now));
 			boxOf = now;
@@ -7854,14 +8328,19 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			refresh();
 			onUrlChange(win, chatChanged, URL_POLL_MS);
 			win.setTimeout(refresh, timing.graceMs + 100);
+			scheduleRuns(runsTiming.firstMs);
+			doc.addEventListener("visibilitychange", () => {
+				if (doc.visibilityState !== "hidden") scheduleRuns(0);
+			});
 			win.addEventListener("focus", () => {
 				if (askingToConnect && createApi(host).connected()) {
 					askingToConnect = false;
 					release();
 					sent.clear();
 					scheduleSync(0);
+					scheduleRuns(runsTiming.firstMs);
 				} else refresh();
-				drawChips();
+				drawRings();
 			});
 		};
 		if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", onReady, { once: true });
