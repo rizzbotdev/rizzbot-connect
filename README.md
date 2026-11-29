@@ -20,7 +20,11 @@ What it does on Instagram: it reads what Instagram's page loads when you open he
 
 ## Tinder
 
-- **Every chat and match** gets a badge: **Synced**, **Outdated** (open her chat to sync it), **Review** (her chat waits for your review in RizzBot), **Import**, or **Busy**.
+- **Every chat and match** gets a ring round her photo that follows her in RizzBot:
+  - **Quiet** when there is nothing to do: a thin line when RizzBot has every message; grey dashes with a plus when she is not in RizzBot (press the plus to import her); a line with its last part in dashes when Tinder has messages RizzBot does not (open her chat to sync it).
+  - **Turning** while RizzBot works on her: a draft being written, an import, a line going out.
+  - **A colour and a small badge** only when something is yours: how many drafts wait for you, RizzBot's call when the best move is no message, an eye when her chat waits for your review (press it), a red mark when something stopped.
+  - **A small dot** means her message is waiting for you: press it and RizzBot drafts a reply without you opening her chat.
 - **Opening a chat** syncs it by itself when RizzBot can prove which messages are new. Nothing is drafted and nothing is spent.
 - **Inside her chat**, when she is in RizzBot:
   - Her **drafts** show in a card right after the newest message. Each has **Send**, an info button (hover it to see why that line) and its grade. Some drafts have a follow-up tucked under them: press it to see her likely reply and your next message.
