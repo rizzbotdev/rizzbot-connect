@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.25.0
+// @version      1.26.0
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Instagram: add her from her profile, with your chat, and draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -1727,6 +1727,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			drafts,
 			drafting: r.drafting === true,
 			lastFrom: r.last_from === "him" || r.last_from === "her" ? r.last_from : null,
+			app: str$4(r.app)?.trim() ?? null,
 			job: j && str$4(j.kind) ? {
 				kind: str$4(j.kind),
 				stage: str$4(j.stage)?.trim() ?? null
@@ -1858,6 +1859,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 					drafts: null,
 					drafting: false,
 					lastFrom: null,
+					app: null,
 					job: null
 				}, who);
 			}).finally(() => {
@@ -5721,6 +5723,20 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		const m = /^\/app\/messages\/([0-9a-f]{48})\/?$/.exec(pathname);
 		return m ? m[1] : null;
 	}
+	var APP_LABEL = {
+		hinge: "Hinge",
+		tinder: "Tinder",
+		bumble: "Bumble",
+		instagram: "Instagram",
+		whatsapp: "WhatsApp",
+		imessage: "iMessage",
+		snapchat: "Snapchat",
+		telegram: "Telegram"
+	};
+	function movedTo(app) {
+		if (!app || app === "tinder") return null;
+		return APP_LABEL[app] ?? capital(app);
+	}
 	var KINDS = new Set([
 		"not-imported",
 		"synced",
@@ -5757,6 +5773,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		if (typeof o.last_at === "string" && o.last_at) b.lastAt = o.last_at;
 		const ready = readReady(o.ready);
 		if (ready) b.ready = ready;
+		if (typeof o.app === "string" && o.app) b.app = o.app;
 		return b;
 	}
 	var str = (v) => typeof v === "string" && v.trim() ? v : null;
@@ -5903,7 +5920,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			},
 			action: b.slug ? "review" : null
 		};
-		if (f.ready && !f.behind) {
+		if (f.ready && !f.behind && !f.moved) {
 			const call = f.ready.hold ? HOLD$1[f.ready.hold] : null;
 			if (call) return quiet({
 				label: call.label,
@@ -5958,6 +5975,12 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			title: b.why ?? "Tinder has messages RizzBot does not. Open her chat to sync them.",
 			ring: { line: "part" }
 		});
+		if (f.moved) return quiet({
+			label: `Moved to ${f.moved}`,
+			tone: "muted",
+			title: "Nothing waits for you on Tinder.",
+			ring: { line: "synced" }
+		});
 		const at = b.lastAt ? Date.parse(b.lastAt) : NaN;
 		if (!f.tile && b.slug && b.lastFrom === "her" && Number.isFinite(at) && f.now - at < 6048e5) return {
 			spec: {
@@ -5977,6 +6000,9 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			title: b.added ? `${capital(plural(b.added, "new message"))} added to RizzBot.` : "RizzBot has every message.",
 			ring: { line: "synced" }
 		});
+	}
+	function asksForReply(r) {
+		return !!r && (r.action === "suggest" || r.spec.ring?.line === "rose");
 	}
 	function girlUrl(origin, slug, review = false) {
 		return `${origin}/chats/${encodeURIComponent(slug)}${review ? "?review=tinder" : ""}`;
@@ -6019,7 +6045,8 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 	function toSend(s) {
 		return s.ids.filter((id) => {
 			if (s.version(id) !== s.sent.get(id)) return true;
-			return s.recheck && needsRecheck(s.badges.get(id));
+			if (s.recheck && needsRecheck(s.badges.get(id))) return true;
+			return !!s.again?.(id);
 		});
 	}
 	function importEnd(status, body, message) {
@@ -6364,7 +6391,7 @@ svg { width: 16px; height: 16px; flex: none; display: block; }
 .rowd + .rowd, .hold + .rowd { border-top: 1px solid rgb(255 255 255 / .07); }
 .rowd.dim { opacity: .4; }
 /* Send over info, stuck to the top of the row's left side, as on her page */
-.ctl { display: flex; flex-direction: column; align-items: center; align-self: flex-start; gap: 2px; flex: none; }
+.ctl { display: flex; flex-direction: column; align-items: center; align-self: flex-start; gap: 2px; flex: none; min-width: 32px; }
 .plane { width: 32px; height: 30px; border-radius: 8px; border: 0; background: hsl(350 89% 60%); color: #fff; display: grid; place-items: center; transition: background .15s; padding: 0; }
 .plane:hover { background: hsl(350 89% 55%); }
 .plane[disabled] { background: #26262c; color: #8b8b94; cursor: default; }
@@ -6378,6 +6405,16 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .bubs { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding-left: 14px; overflow: clip; overflow-clip-margin: 12px; }
 .bub { position: relative; z-index: 2; max-width: 100%; background: var(--green); color: #fff; border-radius: 16px 16px 2px 16px; padding: 8px 12px; font: 16px/21px var(--round); white-space: pre-wrap; overflow-wrap: anywhere; }
 .bub.gone { opacity: .5; }
+/* her chat is on another app now: each bubble is its own Copy (the drafts drop-down's rules, core/panel.ts):
+   brighter under the pointer, never lifted, and "copied" floats on its corner, so the words never move */
+.bub.cpy { cursor: pointer; transition: filter .15s; }
+.bub.cpy:hover { filter: brightness(1.12); }
+.bub.cpy:active { filter: brightness(1.3); }
+.cp { position: absolute; top: -9px; right: 8px; z-index: 4; display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px; border-radius: 999px; background: #10b981; color: #fff; font: 500 11px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; white-space: nowrap; pointer-events: none; box-shadow: 0 1px 4px rgb(0 0 0 / .35); animation: rzcp .2s ease-out; }
+.cp svg { width: 10px; height: 10px; }
+@keyframes rzcp { from { opacity: 0; transform: translateY(4px); } }
+/* and one quiet line over the drafts says why there is no Send */
+.moved { width: 0; min-width: 100%; padding: 4px 8px 6px; text-align: right; font-size: 11.5px; line-height: 1.4; color: hsl(240 6% 66%); border-bottom: 1px solid rgb(255 255 255 / .07); }
 .bub.her { background: hsl(240 6% 15%); color: hsl(220 14% 90% / .85); border-radius: 16px 16px 16px 2px; align-self: flex-start; max-width: 85%; z-index: auto; }
 /* the hover cards: RizzBot's popover. Hover only: a press never pins one. As on her page, the grade's opens
    under the grade, right edges level; the info card opens to the LEFT of the info button, level with it, in the
@@ -6507,6 +6544,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 `;
 	var PEEK_PX = 5;
 	var NUDGE_PX = 2;
+	var COPIED_MS = 1200;
 	var JUST_OPENED_MS = 2e3;
 	var InChat = class {
 		doc;
@@ -6718,9 +6756,10 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			}
 			const d = v.drafts;
 			const card = this.el("div", "card");
+			if (v.moved) card.append(this.el("p", "moved", `Her chat is on ${v.moved} now. Press a bubble to copy it.`));
 			if (d.hold) card.append(this.holdRow(d.hold));
 			const pending = d.grading;
-			d.lines.forEach((line, i) => card.append(this.row(d, line, v.sending, pending, i === d.lines.length - 1)));
+			d.lines.forEach((line, i) => card.append(this.row(d, line, v.sending, pending, i === d.lines.length - 1, v.moved)));
 			const side = v.sending ? `sending ${Math.min(v.sending.done + 1, v.sending.of)} of ${v.sending.of}` : v.working ? v.working : pending && !d.lines.every((l) => l.grade) ? "grading" : null;
 			const sideEl = () => {
 				const s = this.el("span", "side");
@@ -6776,15 +6815,17 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			row.append(hi, hb);
 			return row;
 		}
-		row(d, line, sending, pending, last) {
+		row(d, line, sending, pending, last, moved) {
 			const busy = sending?.line === line.index;
 			const row = this.el("div", `rowd${sending && !busy ? " dim" : ""}${last ? " last" : ""}`);
 			const ctl = this.el("span", "ctl");
-			const plane = this.button("plane", busy ? "sending" : "send this line on Tinder", () => this.on.onSend(d.id, line));
-			plane.title = "Send on Tinder";
-			plane.append(busy ? this.spinner() : this.icon("send"));
-			if (sending) plane.disabled = true;
-			ctl.append(plane);
+			if (!moved) {
+				const plane = this.button("plane", busy ? "sending" : "send this line on Tinder", () => this.on.onSend(d.id, line));
+				plane.title = "Send on Tinder";
+				plane.append(busy ? this.spinner() : this.icon("send"));
+				if (sending) plane.disabled = true;
+				ctl.append(plane);
+			}
 			if (line.why) {
 				const info = this.hoverOnly(this.button("seat", "why this line", () => {}));
 				info.append(this.icon("info"));
@@ -6795,6 +6836,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			}
 			const bubs = this.el("div", "bubs");
 			const drawn = bubblesOf(line.text).map((b, j) => this.el("div", `bub${busy && j < sending.done ? " gone" : ""}`, b));
+			if (moved) for (const b of drawn) this.copyable(b, moved);
 			bubs.append(...drawn);
 			if (line.her && line.then && drawn.length) this.followUp(bubs, drawn[drawn.length - 1], `${d.id}:${line.index}`, line.her, line.then);
 			row.append(ctl, bubs);
@@ -6822,6 +6864,53 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				row.append(seat);
 			}
 			return row;
+		}
+		copyable(bub, moved) {
+			const text = bub.textContent ?? "";
+			bub.classList.add("cpy");
+			bub.setAttribute("role", "button");
+			bub.tabIndex = 0;
+			bub.setAttribute("aria-label", `copy: ${text}`);
+			bub.title = `Copy, to send on ${moved}`;
+			const copy = () => void copyText(this.doc, text).then((ok) => {
+				if (!ok || !bub.isConnected) return;
+				try {
+					bub.animate?.([
+						{
+							transform: "scale(1)",
+							filter: "brightness(1)"
+						},
+						{
+							transform: "scale(0.96)",
+							filter: "brightness(1.35)",
+							offset: .35
+						},
+						{
+							transform: "scale(1)",
+							filter: "brightness(1)"
+						}
+					], {
+						duration: 260,
+						easing: "ease-out"
+					});
+				} catch {}
+				bub.querySelector(".cp")?.remove();
+				const tag = this.el("span", "cp");
+				tag.setAttribute("aria-live", "polite");
+				tag.innerHTML = ICON.check;
+				tag.append(this.doc.createTextNode("copied"));
+				bub.append(tag);
+				this.win.setTimeout(() => tag.remove(), COPIED_MS);
+			});
+			bub.addEventListener("click", (e) => {
+				if (e.target?.closest?.(".fu-zone")) return;
+				copy();
+			});
+			bub.addEventListener("keydown", (e) => {
+				if (e.target !== bub || e.key !== "Enter" && e.key !== " ") return;
+				e.preventDefault();
+				copy();
+			});
 		}
 		hoverOnly(b) {
 			b.addEventListener("click", () => b.blur());
@@ -7518,7 +7607,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				kind: "drafts",
 				drafts: s.shown,
 				sending: s.sending,
-				working: null
+				working: null,
+				moved: null
 			},
 			box
 		};
@@ -7528,7 +7618,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				kind: "drafts",
 				drafts: d,
 				sending: null,
-				working: s.drafting ? s.answer?.job?.stage ?? "drafting" : null
+				working: s.drafting ? s.answer?.job?.stage ?? "drafting" : null,
+				moved: s.moved
 			},
 			box
 		};
@@ -7638,6 +7729,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		let syncTimer = null;
 		let lastSync = 0;
 		let recheck = false;
+		let again = false;
 		installHooks(win, (path, query, json, body) => {
 			const before = capture.version;
 			capture.ingest(path, query, json, body);
@@ -7674,14 +7766,17 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				drawRings();
 				refresh();
 			}
+			const now = Date.now();
 			const ids = toSend({
 				ids: capture.matchIds(),
 				version: (id) => capture.matchVersion(id),
 				sent,
 				badges,
-				recheck
+				recheck,
+				...again ? { again: (id) => asksForReply(ringOf(id, now)) } : {}
 			});
 			recheck = false;
+			again = false;
 			for (const id of importing.keys()) if (!ids.includes(id)) ids.push(id);
 			const batch = ids.flatMap((id) => {
 				const ev = capture.evidence(id);
@@ -7697,7 +7792,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			}
 			syncing = true;
 			lastSync = Date.now();
-			for (const b of batch) inFlight.add(b.id);
+			for (const b of batch) if (b.version !== sent.get(b.id)) inFlight.add(b.id);
 			drawRings();
 			let failed = false;
 			try {
@@ -7745,7 +7840,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				refresh();
 			}
 			if (failed) return scheduleSync(timing.retryMs);
-			if (capture.matchIds().some((id) => capture.matchVersion(id) !== sent.get(id) && capture.evidence(id))) return scheduleSync();
+			if (again || capture.matchIds().some((id) => capture.matchVersion(id) !== sent.get(id) && capture.evidence(id))) return scheduleSync();
 			if (importing.size || [...badges.values()].some(needsRecheck)) {
 				recheck = true;
 				scheduleSync(importing.size ? timing.importRecheckMs : timing.recheckMs);
@@ -7783,11 +7878,43 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			} : null;
 			return ready && stale.get(id) !== ready.id ? ready : null;
 		}
+		function movedOf(id) {
+			const a = drafts.get(id);
+			if (a?.girl && a.app && seenAt(a) >= (badgeAt.get(id) ?? 0)) return movedTo(a.app);
+			return movedTo(badges.get(id)?.app);
+		}
 		function pressRing(id, action) {
 			if (action === "import") return pressImport(id);
 			if (action === "suggest") return void suggestFromList(id);
 			const slug = badges.get(id)?.slug;
 			if (slug) host.openTab(girlUrl(createApi(host).origin, slug, true));
+		}
+		function ringOf(id, now) {
+			const badge = badges.get(id) ?? null;
+			const slug = badge?.slug ?? importing.get(id)?.slug ?? null;
+			return ringFor(badge, {
+				tile: capture.listedAs(id) === "new",
+				syncing: inFlight.has(id),
+				importing: importing.has(id),
+				run: slug ? runs.get(slug) ?? null : null,
+				drafting: starting.has(id) || drafts.drafting(id),
+				ready: readyOf(id),
+				sending: sending && sending.match === id ? {
+					done: sending.done,
+					of: sending.of
+				} : null,
+				behind: behind.has(id),
+				failed: failed.get(id) ?? null,
+				moved: movedOf(id),
+				now
+			});
+		}
+		function cameBack() {
+			if (again || !createApi(host).connected()) return;
+			const now = Date.now();
+			if (![...badges.keys()].some((id) => asksForReply(ringOf(id, now)))) return;
+			again = true;
+			scheduleSync();
 		}
 		function drawRings() {
 			const connected = createApi(host).connected();
@@ -7799,23 +7926,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (!connected) return;
 			const now = Date.now();
 			for (const id of ids) {
-				const badge = badges.get(id) ?? null;
-				const slug = badge?.slug ?? importing.get(id)?.slug ?? null;
-				const r = ringFor(badge, {
-					tile: capture.listedAs(id) === "new",
-					syncing: inFlight.has(id),
-					importing: importing.has(id),
-					run: slug ? runs.get(slug) ?? null : null,
-					drafting: starting.has(id) || drafts.drafting(id),
-					ready: readyOf(id),
-					sending: sending && sending.match === id ? {
-						done: sending.done,
-						of: sending.of
-					} : null,
-					behind: behind.has(id),
-					failed: failed.get(id) ?? null,
-					now
-				});
+				const r = ringOf(id, now);
 				const sig = r ? signatureOf([r.spec, r.action]) : "";
 				if (drawn.get(id) === sig) continue;
 				drawn.set(id, sig);
@@ -7945,7 +8056,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				} : null,
 				shown: mine ? mine.set : null,
 				staleSet: open ? stale.get(open) ?? null : null,
-				behind: !!open && behind.has(open)
+				behind: !!open && behind.has(open),
+				moved: open ? movedOf(open) : null
 			}), {
 				card: note && note.set === answer?.drafts?.id ? note.text : null,
 				box: open ? boxError.get(open) ?? null : null
@@ -8330,7 +8442,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			win.setTimeout(refresh, timing.graceMs + 100);
 			scheduleRuns(runsTiming.firstMs);
 			doc.addEventListener("visibilitychange", () => {
-				if (doc.visibilityState !== "hidden") scheduleRuns(0);
+				if (doc.visibilityState === "hidden") return;
+				scheduleRuns(0);
+				cameBack();
 			});
 			win.addEventListener("focus", () => {
 				if (askingToConnect && createApi(host).connected()) {
@@ -8339,7 +8453,10 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					sent.clear();
 					scheduleSync(0);
 					scheduleRuns(runsTiming.firstMs);
-				} else refresh();
+				} else {
+					refresh();
+					cameBack();
+				}
 				drawRings();
 			});
 		};
