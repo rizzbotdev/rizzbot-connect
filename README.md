@@ -1,6 +1,6 @@
 # RizzBot Connect
 
-One userscript that brings girls into [RizzBot](https://rizzbotproject.vercel.app) from the sites you use in your browser, **Instagram** and **Tinder**, and puts her drafts inside the Tinder chat.
+One userscript that brings girls into [RizzBot](https://rizzbotproject.vercel.app) from the sites you use in your browser, **Instagram** and **Tinder**, keeps her chat in RizzBot up to date by itself, and puts her drafts inside the chat on both.
 
 ## Install
 
@@ -10,13 +10,30 @@ One userscript that brings girls into [RizzBot](https://rizzbotproject.vercel.ap
 
 It updates itself: Tampermonkey checks this repo's latest release and installs a newer version on its own.
 
+## Inside her chat, on Tinder and Instagram
+
+When she is in RizzBot, two things sit inside her chat:
+
+- Her **drafts** show in a card right after the newest message. Each has **Send**, an info button (hover it to see why that line) and its grade. Some drafts have a follow-up tucked under them: press it to see her likely reply and your next message.
+- The **RizzBot box** sits above the app's own message field. It is red and tagged **to RizzBot**, so you cannot take it for the field under it. It has **Suggest**, the answer level, **Open in RizzBot**, and a field for a message to RizzBot ("shorter", "ask about her trip").
+
+**Send** on a draft sends it for you: each bubble is typed into the app's own field and the app's own Send is pressed, one after the other, each only once the app has confirmed the one before. Then RizzBot records the line and syncs the chat. If the app never confirms a message, the box says it may have gone out: check the chat. Every draft has its Send, whichever app RizzBot has her chat on.
+
+**What you type to RizzBot never goes to her.**
+
+- Keys you type in RizzBot's box stay there. Enter in the box sends your words to RizzBot, never to her.
+- While RizzBot's box has text in it, Enter goes to RizzBot first, even if your cursor is in the app's own field: nothing is sent to her, and a line over the box says so. With the box empty, the app's field works as always.
+- After a draft is sent, the cursor is not left in the app's field.
+
 ## Instagram
 
-- **Her profile:** press **Add @her.name to RizzBot**, check her name, press Add. It sends her profile, posts and highlights, then finds your chat with her in your inbox and sends it too.
+- **Her profile:** press **Add @her.name to RizzBot**, check her name, press Add. It sends her profile, posts and highlights. If you have a chat with her, it offers to open and sync it.
 - **Already added:** the badge reads **"Annie is in RizzBot"**. Press it to open her in RizzBot or update her.
-- **A chat page:** the badge next to the call button syncs that chat.
+- **Her chat** syncs by itself once it was synced the first time: whenever a message arrives or goes out, RizzBot gets it, with no press, no card and no reload. The badge next to the call button says where it stands (**Synced**, **Syncing**, **Review waiting**) and asks for a press only when it needs one.
+- **A chat of hers that was never synced** has a row in the card's place: **Sync chat**.
+- A chat with someone who is not in RizzBot is left alone: nothing shows in it and nothing about it is sent.
 
-What it does on Instagram: it reads what Instagram's page loads when you open her profile, scrolls her grid so more posts load, and makes three kinds of read request itself (her highlights, your chat with her, your inbox list to find that chat). It never opens your chat in Instagram's page, never views her current story, never sends a "seen", never follows, likes, comments or messages.
+What it does on Instagram: it reads what Instagram's own page loads (her profile, and the messages of your chats, including the ones that arrive while the page is open), scrolls her grid so more posts load, and makes one kind of read request itself (her highlights). It never opens a chat by itself, never views her current story, never sends a "seen", never follows or likes. It presses one thing of Instagram's, its Send button, and only when you press Send on a draft.
 
 ## Tinder
 
@@ -25,15 +42,9 @@ What it does on Instagram: it reads what Instagram's page loads when you open he
   - **Turning** while RizzBot works on her: a draft being written, an import, a line going out.
   - **A colour and a small badge** only when something is yours: how many drafts wait for you, RizzBot's call when the best move is no message, an eye when her chat waits for your review (press it), a red mark when something stopped.
   - **A small dot** means her message is waiting for you: press it and RizzBot drafts a reply without you opening her chat.
-  - **A chat you moved to another app** in RizzBot (Instagram, WhatsApp, a number) asks nothing of you here: the thin line, with no dot and no drafts count, whatever her last Tinder message was. Setting her chat's app back to Tinder on her page brings the rest back.
+  - **A chat you moved to another app** in RizzBot (Instagram, WhatsApp, a number) asks nothing of you here: the thin line, with no dot and no drafts count, whatever her last Tinder message was. Inside her chat nothing changes.
 - **Opening a chat** syncs it by itself when RizzBot can prove which messages are new. Nothing is drafted and nothing is spent.
-- **Inside her chat**, when she is in RizzBot:
-  - Her **drafts** show in a card right after the newest message. Each has **Send**, an info button (hover it to see why that line) and its grade. Some drafts have a follow-up tucked under them: press it to see her likely reply and your next message.
-  - The **RizzBot box** sits above Tinder's own message field: **Suggest**, the answer level, **Open in RizzBot**, and a field for a message to RizzBot ("shorter", "ask about her trip"). What you type there goes to RizzBot, never to her. Your own messages go in Tinder's field as always.
-  - **Send** on a draft sends it for you: each bubble is typed into Tinder's own field and Tinder's own Send is pressed, one after the other, each only once Tinder has confirmed the one before. Then RizzBot records the line and syncs the chat. If Tinder never confirms a message, the box says it may have gone out: check the chat.
-  - In **a chat you moved to another app** the box and her drafts stay, but there is no Send: the drafts were written for that app. A press on a bubble copies it.
 - **Import:** open her chat and press **Import** in the row above Tinder's message field.
-- **Dry run:** Tampermonkey's menu has **Tinder Send: dry run**. On, Send types the line into Tinder's field and clears it again, and sends nothing.
 
 What it does on Tinder: it reads what Tinder's own page already loaded. It never sends Tinder a request of its own and never touches your Tinder login. It presses one thing of Tinder's, its Send button, and only when you press Send on a draft.
 
