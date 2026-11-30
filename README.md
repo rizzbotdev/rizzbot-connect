@@ -25,11 +25,13 @@ What it does on Instagram: it reads what Instagram's page loads when you open he
   - **Turning** while RizzBot works on her: a draft being written, an import, a line going out.
   - **A colour and a small badge** only when something is yours: how many drafts wait for you, RizzBot's call when the best move is no message, an eye when her chat waits for your review (press it), a red mark when something stopped.
   - **A small dot** means her message is waiting for you: press it and RizzBot drafts a reply without you opening her chat.
+  - **A chat you moved to another app** in RizzBot (Instagram, WhatsApp, a number) asks nothing of you here: the thin line, with no dot and no drafts count, whatever her last Tinder message was. Setting her chat's app back to Tinder on her page brings the rest back.
 - **Opening a chat** syncs it by itself when RizzBot can prove which messages are new. Nothing is drafted and nothing is spent.
 - **Inside her chat**, when she is in RizzBot:
   - Her **drafts** show in a card right after the newest message. Each has **Send**, an info button (hover it to see why that line) and its grade. Some drafts have a follow-up tucked under them: press it to see her likely reply and your next message.
   - The **RizzBot box** sits above Tinder's own message field: **Suggest**, the answer level, **Open in RizzBot**, and a field for a message to RizzBot ("shorter", "ask about her trip"). What you type there goes to RizzBot, never to her. Your own messages go in Tinder's field as always.
   - **Send** on a draft sends it for you: each bubble is typed into Tinder's own field and Tinder's own Send is pressed, one after the other, each only once Tinder has confirmed the one before. Then RizzBot records the line and syncs the chat. If Tinder never confirms a message, the box says it may have gone out: check the chat.
+  - In **a chat you moved to another app** the box and her drafts stay, but there is no Send: the drafts were written for that app. A press on a bubble copies it.
 - **Import:** open her chat and press **Import** in the row above Tinder's message field.
 - **Dry run:** Tampermonkey's menu has **Tinder Send: dry run**. On, Send types the line into Tinder's field and clears it again, and sends nothing.
 
