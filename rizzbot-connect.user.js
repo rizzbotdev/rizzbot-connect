@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.26.0
+// @version      1.27.0
 // @author       rizzbotdev
-// @description  Bring girls into RizzBot from the sites you use in your browser. Instagram: add her from her profile, with your chat, and draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
+// @description  Bring girls into RizzBot from the sites you use in your browser. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
 // @icon         https://rizzbotproject.vercel.app/icon.png
 // @homepageURL  https://github.com/rizzbotdev/rizzbot-connect
@@ -458,9 +458,10 @@
 		id: "instagram",
 		name: "Instagram",
 		matches: ["https://www.instagram.com/*"],
-		description: "Instagram: add her from her profile, with your chat, and draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you.",
+		description: "Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you.",
 		storage: "ig.",
-		network: ["client.ts", "hook.ts"]
+		network: ["client.ts", "hook.ts"],
+		presses: ["send.ts"]
 	};
 	var site_default = {
 		id: "tinder",
@@ -707,8 +708,6 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 .chip .arrow { width: 34px; justify-content: center; border-left: 1px solid rgb(255 255 255 / .22); }
 .chip .arrow svg { width: 16px; height: 16px; transition: transform .18s; }
 .chip .tail { margin-left: 0; width: 30px; }
-.chip .arrow { position: relative; }
-.chip .arrow.alert::after { content: ""; position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px var(--rose); }
 .chip.open { border-radius: 18px 18px 6px 18px; }
 .chip.open .arrow svg { transform: rotate(180deg); }
 .num { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: rgb(0 0 0 / .28); display: inline-grid; place-items: center; font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -1038,7 +1037,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				main.setAttribute("aria-expanded", String(d.open));
 				main.addEventListener("click", toggle);
 			}
-			const arrow = el("button", `arrow${d.alert ? " alert" : ""}`);
+			const arrow = el("button", "arrow");
 			arrow.type = "button";
 			arrow.dataset.k = "arrow";
 			arrow.innerHTML = SVG.down;
@@ -1255,8 +1254,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 						note: d.note ?? null,
 						href: d.openHref ?? null,
 						actions: (d.actions ?? []).map((a) => a.label),
-						main: !!d.onMain,
-						alert: !!d.alert
+						main: !!d.onMain
 					} : null
 				]);
 				if (sig === this.badgeSig && bw.firstChild && !(d?.open && !this.dropHost?.isConnected)) {
@@ -1774,6 +1772,25 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			...app ? { app } : {}
 		}, 3e4);
 	}
+	function staleSets(host, key, kept = 60) {
+		const all = () => {
+			const v = host.get(key, {});
+			return v && typeof v === "object" ? v : {};
+		};
+		const put = (chat, set) => {
+			const next = { ...all() };
+			delete next[chat];
+			if (set !== null) next[chat] = set;
+			const keys = Object.keys(next);
+			for (const k of keys.slice(0, Math.max(0, keys.length - kept))) delete next[k];
+			host.set(key, next);
+		};
+		return {
+			of: (chat) => all()[chat] ?? null,
+			add: (chat, set) => put(chat, set),
+			put
+		};
+	}
 	var GRADE_POLL_MS = 4e3;
 	var draftTiming = {
 		pollMs: 3e3,
@@ -1793,6 +1810,9 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		expecting = new Map();
 		draftSince = new Map();
 		tried = new Map();
+		times = new WeakMap();
+		moments = 0;
+		forgotten = new Map();
 		constructor(api, onChange, minGapMs = 15e3, win = globalThis) {
 			this.api = api;
 			this.onChange = onChange;
@@ -1802,15 +1822,27 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		get(key) {
 			return this.answers.get(key)?.answer;
 		}
+		moment() {
+			return ++this.moments;
+		}
+		askedAt(answer) {
+			return this.times.get(answer)?.asked ?? null;
+		}
+		landedAt(answer) {
+			return this.times.get(answer)?.landed ?? null;
+		}
 		expect(key, who) {
+			const had = this.answers.get(key);
 			this.expecting.set(key, {
-				before: this.get(key)?.drafts?.id ?? null,
+				before: had ? had.answer.drafts?.id ?? null : this.forgotten.get(key) ?? null,
 				at: Date.now()
 			});
 			this.draftSince.delete(key);
 			this.refresh(key, who, true);
 		}
 		forget(key, who) {
+			const had = this.answers.get(key);
+			if (had) this.forgotten.set(key, had.answer.drafts?.id ?? null);
 			this.answers.delete(key);
 			this.refresh(key, who, true);
 		}
@@ -1842,10 +1874,16 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			const had = this.answers.get(key);
 			if (!force && Date.now() - (this.tried.get(key) ?? 0) < this.minGapMs) return;
 			this.tried.set(key, Date.now());
+			const asked = this.moment();
 			this.inFlight.add(key);
 			fetchDrafts(api, who).then((answer) => {
 				const before = had ? JSON.stringify(had.answer) : "";
 				const was = this.drafting(key);
+				this.times.set(answer, {
+					asked,
+					landed: this.moment()
+				});
+				this.forgotten.delete(key);
 				this.answers.set(key, {
 					at: Date.now(),
 					answer,
@@ -1903,9 +1941,6 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		constructor(o) {
 			this.o = o;
 		}
-		isOpen() {
-			return this.open !== null;
-		}
 		pill(key, who, origin, extra, app) {
 			if (this.open !== null && this.open !== key) this.close(false);
 			const fresh = this.o.watch.get(key);
@@ -1949,7 +1984,6 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 						extra.onClick();
 					}
 				}] : [],
-				alert: !!extra?.alert,
 				onCopy: (i, j) => this.copy(key, d.lines[i], j),
 				onSent: (i) => void this.sent(key, who, d.lines[i], sentOn),
 				onClose: () => this.close(true)
@@ -2088,7 +2122,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		return src && isInstagramCdn(src) ? { url: src } : null;
 	}
 	var HANDLE_RE = /^[A-Za-z0-9._]{1,30}$/;
-	function ownerOf$1(v) {
+	function ownerOf$2(v) {
 		const u = v;
 		if (!u || typeof u !== "object" || typeof u.username !== "string" || !HANDLE_RE.test(u.username)) return null;
 		return {
@@ -2109,7 +2143,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 					return;
 				}
 				const o = v;
-				const who = ownerOf$1(o.user) ?? ownerOf$1(o.owner);
+				const who = ownerOf$2(o.user) ?? ownerOf$2(o.owner);
 				if (who) {
 					if (typeof o.code === "string" && /^[A-Za-z0-9_-]{5,40}$/.test(o.code) && !this.byCode.has(o.code)) {
 						this.byCode.set(o.code, who);
@@ -2177,11 +2211,11 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		"ajax"
 	]);
 	var PAYLOAD_MARK = "__rizzbot_instagram__";
-	var isObj$3 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+	var isObj$4 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 	var arr$1 = (v) => Array.isArray(v) ? v : [];
 	var str$3 = (v, max = 4e3) => typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
 	var num = (v) => typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && /^\d+$/.test(v) ? Number(v) : null;
-	var get = (o, ...path) => path.reduce((acc, k) => isObj$3(acc) ? acc[k] : void 0, o);
+	var get = (o, ...path) => path.reduce((acc, k) => isObj$4(acc) ? acc[k] : void 0, o);
 	function isCdnUrl(u) {
 		if (typeof u !== "string" || u.length > 2e3) return false;
 		try {
@@ -2194,7 +2228,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		}
 	}
 	function pickImage(candidates) {
-		const list = arr$1(candidates).filter(isObj$3).map((c) => ({
+		const list = arr$1(candidates).filter(isObj$4).map((c) => ({
 			url: c.url,
 			width: num(c.width),
 			height: num(c.height)
@@ -2250,11 +2284,11 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		return s && /^[0-9_]+$/.test(s) ? s.split("_")[0] : null;
 	}
 	function toMedia(raw) {
-		if (!isObj$3(raw)) return null;
+		if (!isObj$4(raw)) return null;
 		const id = idOf$1(raw);
 		if (!id) return null;
 		const kind = kindOf$1(raw);
-		const slides = arr$1(raw.carousel_media).filter(isObj$3).map((s, i) => ({
+		const slides = arr$1(raw.carousel_media).filter(isObj$4).map((s, i) => ({
 			id: idOf$1(s) ?? `${id}-${i + 1}`,
 			kind: kindOf$1(s) === "video" ? "video" : "photo",
 			image: mediaImage(s),
@@ -2276,15 +2310,15 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			slides
 		};
 	}
-	function ownerOf(raw) {
-		if (!isObj$3(raw)) return null;
+	function ownerOf$1(raw) {
+		if (!isObj$4(raw)) return null;
 		const v = get(raw, "user", "pk") ?? get(raw, "user", "id") ?? get(raw, "owner", "pk") ?? get(raw, "owner", "id") ?? raw.owner_id;
 		if (typeof v === "string" || typeof v === "number") return String(v);
 		const id = typeof raw.id === "string" ? raw.id : null;
 		return id && /^\d+_\d+$/.test(id) ? id.split("_")[1] : null;
 	}
 	function toUser(raw) {
-		if (!isObj$3(raw)) return null;
+		if (!isObj$4(raw)) return null;
 		const id = raw.pk ?? raw.id;
 		const username = str$3(raw.username, 30);
 		if (typeof id !== "string" && typeof id !== "number" || !username) return null;
@@ -2294,7 +2328,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			raw.profile_pic_url_hd,
 			raw.profile_pic_url
 		].find(isCdnUrl) ?? null;
-		const fs = isObj$3(raw.friendship_status) ? raw.friendship_status : null;
+		const fs = isObj$4(raw.friendship_status) ? raw.friendship_status : null;
 		return {
 			id: String(id),
 			username: username.toLowerCase(),
@@ -2313,7 +2347,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		};
 	}
 	function toHighlightStub(raw) {
-		if (!isObj$3(raw)) return null;
+		if (!isObj$4(raw)) return null;
 		const id = typeof raw.id === "string" ? raw.id : null;
 		if (!id || !/^highlight:\d+$/.test(id)) return null;
 		const cover = [get(raw, "cover_media", "cropped_image_version", "url"), get(raw, "cover_media", "full_image_version", "url")].find(isCdnUrl) ?? null;
@@ -2335,7 +2369,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		return handleWords[0] ? cap(handleWords[0]) : username;
 	}
 	var KEEP_PROFILES = 4;
-	var isObj$2 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+	var isObj$3 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 	var ProfileCapture = class {
 		byId = new Map();
 		idByName = new Map();
@@ -2361,7 +2395,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			return e;
 		}
 		ingest(json) {
-			const data = isObj$2(json) && isObj$2(json.data) ? json.data : null;
+			const data = isObj$3(json) && isObj$3(json.data) ? json.data : null;
 			if (!data) return false;
 			let kept = false;
 			for (const [key, value] of Object.entries(data)) if (key === "user") kept = this.takeUser(value) || kept;
@@ -2372,7 +2406,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		}
 		version = 0;
 		takeUser(raw) {
-			if (!isObj$2(raw) || !("biography" in raw) && !("follower_count" in raw)) return false;
+			if (!isObj$3(raw) || !("biography" in raw) && !("follower_count" in raw)) return false;
 			const user = toUser(raw);
 			if (!user) return false;
 			this.idByName.set(user.username, user.id);
@@ -2382,12 +2416,12 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			return true;
 		}
 		takeTray(raw) {
-			const edges = isObj$2(raw) && Array.isArray(raw.edges) ? raw.edges : null;
+			const edges = isObj$3(raw) && Array.isArray(raw.edges) ? raw.edges : null;
 			if (!edges) return false;
 			const byOwner = new Map();
 			for (const edge of edges) {
-				const node = isObj$2(edge) ? edge.node : null;
-				const owner = isObj$2(node) && isObj$2(node.user) ? node.user.id ?? node.user.pk : null;
+				const node = isObj$3(edge) ? edge.node : null;
+				const owner = isObj$3(node) && isObj$3(node.user) ? node.user.id ?? node.user.pk : null;
 				const stub = toHighlightStub(node);
 				if (!stub || typeof owner !== "string" && typeof owner !== "number") continue;
 				const list = byOwner.get(String(owner)) ?? [];
@@ -2403,20 +2437,20 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			return byOwner.size > 0;
 		}
 		takeTimeline(raw) {
-			const edges = isObj$2(raw) && Array.isArray(raw.edges) ? raw.edges : null;
+			const edges = isObj$3(raw) && Array.isArray(raw.edges) ? raw.edges : null;
 			if (!edges) return false;
 			let kept = false;
 			const owners = new Set();
 			for (const edge of edges) {
-				const node = isObj$2(edge) ? edge.node : null;
-				const owner = ownerOf(node);
+				const node = isObj$3(edge) ? edge.node : null;
+				const owner = ownerOf$1(node);
 				const media = toMedia(node);
 				if (!owner || !media) continue;
 				owners.add(owner);
 				this.entry(owner).posts.set(media.id, media);
 				kept = true;
 			}
-			const more = isObj$2(raw) && isObj$2(raw.page_info) ? raw.page_info.has_next_page === true : false;
+			const more = isObj$3(raw) && isObj$3(raw.page_info) ? raw.page_info.has_next_page === true : false;
 			for (const owner of owners) this.entry(owner).morePosts = more;
 			return kept;
 		}
@@ -2565,15 +2599,15 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			this.name = "NeedReloadError";
 		}
 	};
-	var isObj$1 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+	var isObj$2 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 	function reelsOf(json) {
 		const out = new Map();
-		if (!isObj$1(json)) return out;
-		if (isObj$1(json.reels)) {
-			for (const [id, reel] of Object.entries(json.reels)) if (isObj$1(reel) && Array.isArray(reel.items)) out.set(id, reel.items);
+		if (!isObj$2(json)) return out;
+		if (isObj$2(json.reels)) {
+			for (const [id, reel] of Object.entries(json.reels)) if (isObj$2(reel) && Array.isArray(reel.items)) out.set(id, reel.items);
 		}
 		if (Array.isArray(json.reels_media)) {
-			for (const reel of json.reels_media) if (isObj$1(reel) && typeof reel.id === "string" && Array.isArray(reel.items) && !out.has(reel.id)) out.set(reel.id, reel.items);
+			for (const reel of json.reels_media) if (isObj$2(reel) && typeof reel.id === "string" && Array.isArray(reel.items) && !out.has(reel.id)) out.set(reel.id, reel.items);
 		}
 		return out;
 	}
@@ -2657,6 +2691,98 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		};
 	}
 	var MAX_BODY$1 = 26214400;
+	var MAX_FRAME = 2097152;
+	var isObj$1 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+	function sendAsked(body) {
+		let params = null;
+		try {
+			if (typeof body === "string") {
+				if (body.length > MAX_FRAME || !body.includes("IGDirectTextSendMutation")) return null;
+				params = new URLSearchParams(body);
+			} else if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) params = body;
+			if (!params || params.get("fb_api_req_friendly_name") !== "IGDirectTextSendMutation") return null;
+			const v = JSON.parse(params.get("variables") ?? "");
+			if (!isObj$1(v)) return null;
+			const thread = /^\d{1,40}$/.test(String(v.ig_thread_igid ?? "")) ? String(v.ig_thread_igid) : null;
+			const text = isObj$1(v.text) ? v.text.sensitive_string_value : v.text;
+			return thread && typeof text === "string" && text.trim() ? {
+				thread,
+				text
+			} : null;
+		} catch {
+			return null;
+		}
+	}
+	function sendAnswered(json) {
+		const data = isObj$1(json) && isObj$1(json.data) ? json.data : null;
+		if (!data) return null;
+		for (const v of Object.values(data)) {
+			if (!isObj$1(v) || typeof v.message_id !== "string" || !v.message_id) continue;
+			const at = Number(v.timestamp_ms);
+			return {
+				id: v.message_id,
+				at: Number.isFinite(at) && at > 0 ? at : null
+			};
+		}
+		return null;
+	}
+	function closeOf(text, i) {
+		let depth = 0;
+		let quoted = false;
+		for (let k = i; k < text.length; k++) {
+			const c = text[k];
+			if (quoted) {
+				if (c === "\\") k++;
+				else if (c === "\"") quoted = false;
+			} else if (c === "\"") quoted = true;
+			else if (c === "{" || c === "[") depth++;
+			else if ((c === "}" || c === "]") && --depth === 0) return k;
+		}
+		return -1;
+	}
+	function jsonPast(bytes, reach, open, want) {
+		for (let i = 0; i < Math.min(reach, bytes.length); i++) {
+			if (!open(bytes[i])) continue;
+			const text = new TextDecoder().decode(bytes.subarray(i));
+			let value;
+			try {
+				value = JSON.parse(text);
+			} catch {
+				const end = closeOf(text, 0);
+				if (end <= 0) continue;
+				try {
+					value = JSON.parse(text.slice(0, end + 1));
+				} catch {
+					continue;
+				}
+			}
+			if (want(value)) return value;
+		}
+	}
+	function frameJson(bytes) {
+		if (bytes.length < 24 || bytes.length > MAX_FRAME) return void 0;
+		return jsonPast(bytes, 24, (b) => b === 123, (v) => isObj$1(v) && Object.keys(v).length > 0);
+	}
+	function recordsIn(value) {
+		const out = [];
+		for (const doc of Array.isArray(value) ? value : [value]) {
+			const list = isObj$1(doc) && isObj$1(doc.data) ? doc.data.slide_delta_processor : null;
+			for (const r of Array.isArray(list) ? list : []) if (isObj$1(r)) out.push(r);
+		}
+		return out;
+	}
+	function syncRecords(frame, atob) {
+		if (!isObj$1(frame) || typeof frame.payload !== "string" || frame.payload.length < 40 || frame.payload.length > MAX_FRAME) return [];
+		let bytes;
+		try {
+			const bin = atob(frame.payload);
+			bytes = new Uint8Array(bin.length);
+			for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+		} catch {
+			return [];
+		}
+		return recordsIn(jsonPast(bytes, 64, (b) => b === 91 || b === 123, (v) => recordsIn(v).length > 0));
+	}
 	function isApiUrl(url, origin = "https://www.instagram.com") {
 		try {
 			const u = new URL(url, origin);
@@ -2703,22 +2829,47 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		}
 		return new TextDecoder().decode(all);
 	}
-	function installHooks$1(win, sink) {
+	function installHooks$1(win, sink, more = {}) {
 		const existing = INSTALLED$1.get(win);
 		if (existing) return existing;
 		const origin = win.location.origin;
-		const deliver = (url, text) => {
-			for (const json of parseBodies(text)) try {
-				sink(url, json);
-			} catch {}
+		const deliver = (url, text, asked = null) => {
+			for (const json of parseBodies(text)) {
+				if (asked && more.onSent) try {
+					const answer = sendAnswered(json);
+					if (answer) more.onSent({
+						...asked,
+						...answer
+					});
+				} catch {}
+				try {
+					sink(url, json);
+				} catch {}
+			}
+		};
+		const askedOf = (body) => {
+			try {
+				const a = more.onSent || more.onAsked ? sendAsked(body) : null;
+				if (!a) return null;
+				const asked = {
+					...a,
+					askedAt: win.performance.now(),
+					path: String(win.location.pathname ?? "")
+				};
+				more.onAsked?.(asked);
+				return asked;
+			} catch {
+				return null;
+			}
 		};
 		const origFetch = win.fetch.bind(win);
 		win.fetch = function(input, init) {
 			const p = origFetch(input, init);
+			const asked = askedOf(init?.body);
 			p.then((resp) => {
 				try {
 					const url = resp.url || (typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
-					if (isApiUrl(url, origin)) boundedText(resp.clone()).then((t) => t !== null && deliver(url, t), () => {});
+					if (isApiUrl(url, origin)) boundedText(resp.clone()).then((t) => t !== null && deliver(url, t, resp.ok ? asked : null), () => {});
 				} catch {}
 			}, () => {});
 			return p;
@@ -2731,15 +2882,63 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			urls.set(this, String(args[1] ?? ""));
 			return open.apply(this, args);
 		};
+		const askedBy = new WeakMap();
+		const heard = new WeakSet();
 		XHR.send = function(...args) {
-			const url = urls.get(this) ?? "";
-			if (isApiUrl(url, origin)) this.addEventListener("load", () => {
-				try {
-					if (this.responseType === "" || this.responseType === "text") deliver(url, this.responseText);
-				} catch {}
-			});
+			if (isApiUrl(urls.get(this) ?? "", origin)) {
+				askedBy.set(this, askedOf(args[0]));
+				if (!heard.has(this)) {
+					heard.add(this);
+					this.addEventListener("load", () => {
+						try {
+							const url = urls.get(this) ?? "";
+							const asked = askedBy.get(this) ?? null;
+							if (isApiUrl(url, origin) && (this.responseType === "" || this.responseType === "text")) deliver(url, this.responseText, this.status >= 200 && this.status < 300 ? asked : null);
+						} catch {}
+					});
+				}
+			} else askedBy.delete(this);
 			return send.apply(this, args);
 		};
+		const WS = more.onLive && win.WebSocket ? win.WebSocket.prototype : null;
+		if (WS && typeof WS.send === "function") {
+			const onLive = more.onLive;
+			const wsSend = WS.send;
+			const met = new WeakSet();
+			const read = (bytes) => {
+				try {
+					for (const record of syncRecords(frameJson(bytes), (s) => win.atob(s))) try {
+						onLive(record);
+					} catch {}
+				} catch {}
+			};
+			const hear = (sock) => {
+				let host = "";
+				try {
+					host = new URL(sock.url).hostname;
+				} catch {
+					return;
+				}
+				if (!/(^|\.)instagram\.com$/.test(host)) return;
+				sock.addEventListener("message", (e) => {
+					try {
+						const d = e.data;
+						if (d instanceof win.ArrayBuffer || d instanceof ArrayBuffer) read(new Uint8Array(d));
+						else if (ArrayBuffer.isView(d)) read(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
+						else if (typeof Blob !== "undefined" && d instanceof Blob && d.size <= MAX_FRAME) d.arrayBuffer().then((b) => read(new Uint8Array(b)), () => {});
+					} catch {}
+				});
+			};
+			WS.send = function(...args) {
+				try {
+					if (!met.has(this)) {
+						met.add(this);
+						hear(this);
+					}
+				} catch {}
+				return wsSend.apply(this, args);
+			};
+		}
 		const hooked = { pageFetch: origFetch };
 		INSTALLED$1.set(win, hooked);
 		return hooked;
@@ -2961,10 +3160,15 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 	}
 	var HANDLE = /^[a-z0-9._]{1,30}$/;
 	var olderOf = (info) => typeof info.has_next_page === "boolean" ? info.has_next_page : null;
+	var ASKED_KEPT = 50;
+	var ORPHANS_KEPT = 300;
 	var DmCapture = class {
 		now;
 		threads = [];
 		version = 0;
+		sent = [];
+		asked = [];
+		orphans = [];
 		constructor(now = () => Date.now()) {
 			this.now = now;
 		}
@@ -2972,21 +3176,89 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			if (!id) return null;
 			return this.threads.find((t) => t.aliases.has(id)) ?? null;
 		}
+		all() {
+			return this.threads;
+		}
+		live(record) {
+			if (!isObj(record) || record.__typename !== "SlideUQPPNewMessage" || !isObj(record.message)) return false;
+			const node = record.message;
+			const id = str$2(node.message_id);
+			const named = [idStr(node.thread_fbid), idStr(record.thread_fbid)].filter((x) => !!x);
+			if (!id || !named.length) return false;
+			const th = this.find(named);
+			if (!th || !th.detailAt) {
+				this.orphans.push({
+					thread: named[0],
+					node
+				});
+				if (this.orphans.length > ORPHANS_KEPT) this.orphans.splice(0, this.orphans.length - ORPHANS_KEPT);
+				return false;
+			}
+			this.addLive(th, id, node);
+			this.version++;
+			return true;
+		}
+		addLive(th, id, node) {
+			const fresh = !th.nodes.has(id);
+			th.nodes.set(id, node);
+			if (!fresh) return;
+			let low = 0;
+			for (const a of th.ages.values()) if (a < low) low = a;
+			th.ages.set(id, low - 1);
+		}
+		adopt(th) {
+			if (!this.orphans.length) return;
+			const rest = [];
+			for (const o of this.orphans) {
+				const id = str$2(o.node.message_id);
+				if (id && th.aliases.has(o.thread)) this.addLive(th, id, o.node);
+				else rest.push(o);
+			}
+			this.orphans = rest;
+		}
+		noteSent(m) {
+			this.sent.push(m);
+			this.version++;
+		}
+		noteAsked(m) {
+			this.asked.push(m);
+			if (this.asked.length > ASKED_KEPT) this.asked.splice(0, this.asked.length - ASKED_KEPT);
+		}
+		askedSince(id, askedAt) {
+			return this.ofChat(this.asked, id).filter((a) => a.askedAt >= askedAt);
+		}
+		ofChat(list, id) {
+			const mine = this.thread(id);
+			return list.filter((s) => {
+				const th = this.thread(s.thread);
+				if (th) return th === mine;
+				return s.thread === id || s.on === id;
+			});
+		}
+		sendsOf(id) {
+			return this.ofChat(this.sent, id);
+		}
+		sentCount(id) {
+			return this.sendsOf(id).length;
+		}
+		sendsSince(id, from) {
+			return this.sendsOf(id).slice(Math.max(0, from));
+		}
 		threadOf(herId) {
 			return this.threads.find((t) => !t.group && t.her?.id === herId)?.key ?? null;
 		}
-		ingest(json, current = null) {
+		ingest(json) {
 			const data = isObj(json) && isObj(json.data) ? json.data : null;
 			if (!data) return false;
 			let hit = false;
 			const det = isObj(data.get_slide_thread_nullable) ? data.get_slide_thread_nullable : null;
 			if (det && isObj(det.as_ig_direct_thread)) hit = this.detail(det.as_ig_direct_thread, det);
 			const lst = isObj(data.fetch__SlideThread) ? data.fetch__SlideThread : null;
-			if (lst && isObj(lst.as_ig_direct_thread)) hit = this.olderPage(lst.as_ig_direct_thread, lst, current) || hit;
+			if (lst && isObj(lst.as_ig_direct_thread)) hit = this.olderPage(lst.as_ig_direct_thread, lst) || hit;
 			if (hit) this.version++;
 			return hit;
 		}
-		ingestDocument(doc, current = null) {
+		ingestDocument(doc) {
 			let hit = false;
 			for (const s of Array.from(doc.querySelectorAll("script[type=\"application/json\"]"))) {
 				const text = s.textContent ?? "";
@@ -3001,7 +3273,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				const walk = (v, depth) => {
 					if (!v || typeof v !== "object" || depth > 40 || ++seen > 2e5) return;
 					if (isObj(v) && isObj(v.data) && (isObj(v.data.get_slide_thread_nullable) || isObj(v.data.fetch__SlideThread))) {
-						hit = this.ingest({ data: v.data }, current) || hit;
+						hit = this.ingest({ data: v.data }) || hit;
 						return;
 					}
 					for (const x of Object.values(v)) walk(x, depth + 1);
@@ -3064,9 +3336,10 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			const info = isObj(conn.page_info) ? conn.page_info : {};
 			if (!th.pages) th.older = olderOf(info);
 			th.detailAt = this.now();
+			this.adopt(th);
 			return true;
 		}
-		olderPage(t, outer, current) {
+		olderPage(t, outer) {
 			const conn = isObj(t.slide_messages) ? t.slide_messages : {};
 			const edges = Array.isArray(conn.edges) ? conn.edges.filter(isObj) : [];
 			const ids = [
@@ -3074,10 +3347,9 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				idStr(outer.id),
 				...edges.map((e) => isObj(e.node) ? idStr(e.node.thread_fbid) : null)
 			].filter((x) => !!x);
-			const known = this.find(ids);
-			const th = known ?? this.thread(current);
+			const th = this.find(ids);
 			if (!th) return false;
-			if (known) for (const i of ids) th.aliases.add(i);
+			for (const i of ids) th.aliases.add(i);
 			this.addNodes(th, conn, "older");
 			th.older = olderOf(isObj(conn.page_info) ? conn.page_info : {});
 			th.pages++;
@@ -3363,6 +3635,1907 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			};
 		}
 	}
+	function girlUrl$1(origin, slug, review = false) {
+		return `${origin}/chats/${encodeURIComponent(slug)}${review ? "?review=1" : ""}`;
+	}
+	function autoBadge(s) {
+		if (s.auto?.kind === "review") return {
+			label: "Review waiting",
+			act: "review",
+			title: "RizzBot is not sure of a sync of this chat. Press to look at it on her page."
+		};
+		if (s.auto?.kind === "update") return {
+			label: "Update RizzBot Connect",
+			act: "none",
+			title: "Tampermonkey, Utilities, Check for userscript updates"
+		};
+		if (s.syncing) return {
+			label: "Syncing",
+			busy: true,
+			act: "none",
+			title: "Bringing your newest messages to RizzBot."
+		};
+		if (s.behind.kind === "new") return {
+			label: syncLabel(s.behind),
+			act: "sync",
+			title: "The chat changed since the last sync. Press to sync it."
+		};
+		if (s.behind.kind === "same") return {
+			label: "Synced",
+			ok: true,
+			act: "sync",
+			title: "Nothing new since the last sync. This chat syncs by itself."
+		};
+		return {
+			label: syncLabel(s.behind),
+			act: "sync",
+			title: "Press to sync the newest messages."
+		};
+	}
+	function normalizeQuote(s) {
+		return s.toLowerCase().replace(/[‘’‚‛]/g, "'").replace(/[“”„‟]/g, "\"").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+	}
+	var distinctive = (norm) => norm.length >= 12 || norm.split(" ").length >= 3;
+	function matchOne(inner, msgs) {
+		for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].text === inner) return msgs[i];
+		const norm = normalizeQuote(inner);
+		if (!norm) return null;
+		for (let i = msgs.length - 1; i >= 0; i--) if (normalizeQuote(msgs[i].text) === norm) return msgs[i];
+		if (distinctive(norm)) {
+			for (let i = msgs.length - 1; i >= 0; i--) if (normalizeQuote(msgs[i].text).includes(norm)) return msgs[i];
+		}
+		return null;
+	}
+	function matchQuote(inner, msgs) {
+		if (!inner) return null;
+		const direct = matchOne(inner, msgs);
+		if (direct) return {
+			from: direct.from,
+			full: direct.text
+		};
+		const parts = inner.split(/\s+\/\s+/);
+		if (parts.length < 2) return null;
+		const found = parts.map((p) => matchOne(p, msgs));
+		if (found.some((m) => !m)) return null;
+		return {
+			from: found[0].from,
+			full: found.map((m) => m.text).join(" / ")
+		};
+	}
+	function quotes(text, msgs, out) {
+		let at = 0;
+		const plain = (to) => {
+			if (to > at) out.push({
+				kind: "text",
+				text: text.slice(at, to)
+			});
+		};
+		for (const m of text.matchAll(/"([^"\n]{1,300})"|“([^”\n]{1,300})”/g)) {
+			const i = m.index ?? 0;
+			const inner = m[1] ?? m[2] ?? "";
+			const hit = matchQuote(inner, msgs);
+			if (!hit) continue;
+			plain(i);
+			out.push({
+				kind: "quote",
+				text: inner,
+				from: hit.from,
+				full: hit.full
+			});
+			at = i + m[0].length;
+		}
+		plain(text.length);
+	}
+	function pieces(text, msgs) {
+		const out = [];
+		let at = 0;
+		for (const m of text.matchAll(/`([^`\n]{1,300})`|\*\*([^*\n]{1,200})\*\*/g)) {
+			const i = m.index ?? 0;
+			quotes(text.slice(at, i), msgs, out);
+			out.push(m[1] !== void 0 ? {
+				kind: "send",
+				text: m[1]
+			} : {
+				kind: "bold",
+				text: m[2] ?? ""
+			});
+			at = i + m[0].length;
+		}
+		quotes(text.slice(at), msgs, out);
+		return out;
+	}
+	var paragraphs = (text) => text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+	function pieceNodes(doc, text, msgs) {
+		return pieces(text, msgs).map((p) => {
+			if (p.kind === "text") return doc.createTextNode(p.text);
+			const el = doc.createElement(p.kind === "bold" ? "b" : "span");
+			el.textContent = p.text;
+			if (p.kind === "quote") {
+				el.className = `q ${p.from}`;
+				el.title = p.full === p.text ? p.from === "her" ? "her message" : "your message" : `${p.from === "her" ? "her message" : "your message"}: ${p.full}`;
+			} else if (p.kind === "send") el.className = "sp";
+			return el;
+		});
+	}
+	function caretOutOf(doc, fieldNow) {
+		const had = doc.activeElement;
+		let his = false;
+		const mark = (e) => {
+			const field = fieldNow();
+			const at = e.target;
+			if (e.isTrusted && field && at && typeof at.nodeType === "number" && (at === field || field.contains(at))) his = true;
+		};
+		doc.addEventListener("pointerdown", mark, true);
+		doc.addEventListener("keydown", mark, true);
+		return {
+			out: () => {
+				const field = fieldNow();
+				if (!his && field && had !== field && doc.activeElement === field) field.blur();
+			},
+			end: () => {
+				doc.removeEventListener("pointerdown", mark, true);
+				doc.removeEventListener("keydown", mark, true);
+			}
+		};
+	}
+	var inchatTiming = {
+		clockMs: 400,
+		footMs: 1500,
+		footKnownMs: 4e3,
+		enterGraceMs: 1500
+	};
+	var LEVELS = [
+		{
+			id: "fast",
+			label: "Fast",
+			about: "A quicker, lighter model. Good for a quick look.",
+			icon: "rabbit"
+		},
+		{
+			id: "normal",
+			label: "Normal",
+			about: "The usual answer. Reads the playbook when you ask it to.",
+			icon: "gauge"
+		},
+		{
+			id: "deep",
+			label: "Deep",
+			about: "Always reads the playbook and thinks hardest. Slower.",
+			icon: "telescope"
+		}
+	];
+	var HOLD$1 = {
+		no_reply: {
+			icon: "noReply",
+			tone: "38 92% 60%"
+		},
+		react: {
+			icon: "heart",
+			tone: "350 89% 66%"
+		},
+		wait: {
+			icon: "clock",
+			tone: "211 100% 68%"
+		}
+	};
+	var svg = (d, fill = "none") => `<svg viewBox="0 0 24 24" fill="${fill}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+	var ICON$1 = {
+		send: svg("<path d=\"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z\"/><path d=\"m21.854 2.147-10.94 10.939\"/>"),
+		info: svg("<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 16v-4\"/><path d=\"M12 8h.01\"/>"),
+		chev: svg("<path d=\"m6 9 6 6 6-6\"/>"),
+		right: svg("<path d=\"m9 18 6-6-6-6\"/>"),
+		check: svg("<path d=\"M20 6 9 17l-5-5\"/>"),
+		up: svg("<path d=\"m5 12 7-7 7 7\"/><path d=\"M12 19V5\"/>"),
+		out: svg("<path d=\"M7 7h10v10\"/><path d=\"M7 17 17 7\"/>"),
+		loader: svg("<path d=\"M21 12a9 9 0 1 1-6.219-8.56\"/>"),
+		spark: svg("<path d=\"M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z\"/><path d=\"M20 3v4\"/><path d=\"M22 5h-4\"/><path d=\"M4 17v2\"/><path d=\"M5 18H3\"/>"),
+		gauge: svg("<path d=\"m12 14 4-4\"/><path d=\"M3.34 19a10 10 0 1 1 17.32 0\"/>"),
+		rabbit: svg("<path d=\"M13 16a3 3 0 0 1 2.24 5\"/><path d=\"M18 12h.01\"/><path d=\"M18 21h-8a4 4 0 0 1-4-4 7 7 0 0 1 7-7h.2L9.6 6.4a1 1 0 1 1 2.8-2.8L15.8 7h.2c3.3 0 6 2.7 6 6v1a2 2 0 0 1-2 2h-1a3 3 0 0 0-3 3\"/><path d=\"M20 8.54V4a2 2 0 1 0-4 0v3\"/><path d=\"M7.612 12.524a3 3 0 1 0-1.6 4.3\"/>"),
+		telescope: svg("<path d=\"m10.065 12.493-6.18 1.318a.934.934 0 0 1-1.108-.702l-.537-2.15a1.07 1.07 0 0 1 .691-1.265l13.504-4.44\"/><path d=\"m13.56 11.747 4.332-.924\"/><path d=\"m16 21-3.105-6.21\"/><path d=\"M16.485 5.94a2 2 0 0 1 1.455-2.425l1.09-.272a1 1 0 0 1 1.212.727l1.515 6.06a1 1 0 0 1-.727 1.213l-1.09.272a2 2 0 0 1-2.425-1.455z\"/><path d=\"m6.158 8.633 1.114 4.456\"/><path d=\"m8 21 3.105-6.21\"/><circle cx=\"12\" cy=\"13\" r=\"2\"/>"),
+		noReply: svg("<path d=\"M20.5 14.9A9 9 0 0 0 9.1 3.5\"/><path d=\"m2 2 20 20\"/><path d=\"M5.6 5.6C3 8.3 2.2 12.5 4 16l-2 6 6-2c3.4 1.8 7.6 1.1 10.3-1.7\"/>"),
+		heart: svg("<path d=\"M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z\"/>", "currentColor"),
+		clock: svg("<circle cx=\"12\" cy=\"12\" r=\"10\"/><polyline points=\"12 6 12 12 16 14\"/>")
+	};
+	var CSS$1 = `
+:host { all: initial; display: block; }
+* { box-sizing: border-box; }
+.wrap { container-type: inline-size; font: 14px/1.5 "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: hsl(220 14% 93%); -webkit-font-smoothing: antialiased; text-align: left;
+  --round: Regola, "Gotham Rounded", ui-rounded, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --green: linear-gradient(135deg, hsl(152 65% 34%), hsl(160 70% 28%)); }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, textarea:focus-visible, [role="button"]:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+svg { width: 16px; height: 16px; flex: none; display: block; }
+/* her page's spinner: the open ring, turning */
+.spin { width: 14px; height: 14px; flex: none; display: block; animation: rzspin 1s linear infinite; }
+.spin svg { width: 100%; height: 100%; }
+@keyframes rzspin { to { transform: rotate(360deg); } }
+/* a piece arriving: the card floats up into place; the box grows into its height, so the chat above it is
+   pushed up over a beat instead of jumping. Played once per chat, never when Tinder's redraw puts a piece back */
+.block.enter { animation: rzpop 220ms cubic-bezier(0.32, 0.72, 0, 1) both; }
+@keyframes rzpop { from { opacity: 0; transform: translateY(10px); } }
+.dockwrap { display: grid; grid-template-rows: 1fr; }
+.dockwrap > .dock { min-height: 0; }
+.dockwrap.enter { animation: rzgrow 220ms cubic-bezier(0.32, 0.72, 0, 1) both; }
+.dockwrap.enter > .dock { overflow: hidden; }
+@keyframes rzgrow { from { grid-template-rows: 0fr; opacity: 0; } to { grid-template-rows: 1fr; opacity: 1; } }
+
+/* ---- the card: as wide as its longest draft, at most 60% of the chat, on his side ---- */
+.block { padding: var(--card-room, 10px 0 12px); display: flex; justify-content: flex-end; }
+/* a chat with no message yet has no message list: the card sits just above the box instead */
+.wrap[data-foot="1"] .block { padding: 6px 16px 4px; }
+.card { width: fit-content; min-width: min(100%, 300px); max-width: 60%; background: #0e0e11; border: 1px solid #222228; border-radius: 16px; padding: 6px; box-shadow: 0 10px 30px rgb(0 0 0 / .45); display: flex; flex-direction: column; }
+@container (max-width: 640px) { .card { max-width: 100%; } }
+.bar, .talk, .err { width: 0; min-width: 100%; }
+.rowd { display: flex; align-items: center; gap: 8px; padding: 8px 4px; position: relative; }
+.rowd + .rowd, .hold + .rowd { border-top: 1px solid rgb(255 255 255 / .07); }
+.rowd.dim { opacity: .4; }
+/* Send over info, stuck to the top of the row's left side, as on her page */
+.ctl { display: flex; flex-direction: column; align-items: center; align-self: flex-start; gap: 2px; flex: none; min-width: 32px; }
+.plane { width: 32px; height: 30px; border-radius: 8px; border: 0; background: hsl(350 89% 60%); color: #fff; display: grid; place-items: center; transition: background .15s; padding: 0; }
+.plane:hover { background: hsl(350 89% 55%); }
+.plane[disabled] { background: #26262c; color: #8b8b94; cursor: default; }
+.seat { position: relative; width: 32px; height: 26px; display: grid; place-items: center; border-radius: 8px; border: 0; background: none; color: hsl(240 4% 52%); padding: 0; flex: none; cursor: default; }
+button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05); color: hsl(220 14% 93%); }
+.seat img { width: 20px; height: 20px; display: block; }
+.seat.g { width: 28px; height: 32px; color: hsl(240 6% 66% / .5); }
+/* clipped a little past its edge: a folded follow-up is still laid out under the bubbles (only its track is 0
+   tall), and unclipped it hung out of the card's last row and added a blank band to the chat's scroll. The margin
+   leaves room for the sliver that peeks out, its hover nudge and its press area */
+.bubs { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding-left: 14px; overflow: clip; overflow-clip-margin: 12px; }
+.bub { position: relative; z-index: 2; max-width: 100%; background: var(--green); color: #fff; border-radius: 16px 16px 2px 16px; padding: 8px 12px; font: var(--bub-font, 16px/21px var(--round)); white-space: pre-wrap; overflow-wrap: anywhere; }
+.bub.gone { opacity: .5; }
+.bub.her { background: hsl(240 6% 15%); color: hsl(220 14% 90% / .85); border-radius: 16px 16px 16px 2px; align-self: flex-start; max-width: 85%; z-index: auto; }
+/* the hover cards: RizzBot's popover. Hover only: a press never pins one. As on her page, the grade's opens
+   under the grade, right edges level; the info card opens to the LEFT of the info button, level with it, in the
+   free space beside the card (so neither covers the line it is about) */
+.pop { position: absolute; left: auto; right: 0; top: calc(100% - 6px); z-index: 12; width: 304px; max-width: 100%; background: hsl(240 8% 6.5%); border: 1px solid hsl(240 6% 15%); border-radius: 10px; padding: 10px; box-shadow: 0 12px 32px rgb(0 0 0 / .6); display: none; flex-direction: column; gap: 6px; pointer-events: none; }
+.rowd.last .pop.g { top: auto; bottom: calc(100% - 6px); }
+.ctl .pop { right: calc(100% + 14px); top: 38px; max-width: min(304px, calc(100cqw - 100% - 44px)); }
+/* the last row is at the chat's foot: its info card grows upward from the row's bottom, or the chat's edge would cut it */
+.rowd.last .ctl .pop { top: auto; bottom: 4px; }
+/* a narrow chat: the card takes the whole width, so there is no room beside it and the info card opens under its row */
+@container (max-width: 640px) {
+  .ctl .pop { right: auto; left: 0; top: calc(100% - 6px); max-width: 100%; }
+  .rowd.last .ctl .pop { top: auto; bottom: calc(100% - 6px); }
+}
+.seat:hover + .pop, .seat:focus-visible + .pop { display: flex; }
+.pop p { margin: 0; font-size: 12.5px; line-height: 1.45; color: hsl(220 14% 93%); }
+.pop .lbl { font-size: 10px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: hsl(240 6% 66%); }
+.pop .why { color: hsl(240 6% 66%); }
+.pop b { font-weight: 600; }
+
+/* a follow-up (web/app/globals.css .fu-*): the follow-up bubble IS the sliver peeking out from behind the
+   draft's last bubble; a press floats it down into its own place while her likely reply flows in above it */
+.fu-zone { position: absolute; left: 0; right: 0; top: 50%; bottom: -10px; z-index: 3; cursor: pointer; }
+.fu-reveal { --fu-ease: cubic-bezier(0.32, 0.72, 0, 1); display: grid; grid-template-rows: 0fr; transition: grid-template-rows 300ms var(--fu-ease); align-self: stretch; }
+.fu-reveal[data-open="true"] { grid-template-rows: 1fr; }
+.fu-reveal > div { min-height: 0; }
+.fu-reveal:not([data-open="true"]) > * { pointer-events: none; }
+.fu-reveal:not([data-open="true"]) .fu-then { pointer-events: auto; }
+.fu-flow { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; }
+.fu-if { display: flex; align-items: center; gap: 8px; font-size: 9.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .14em; color: hsl(240 6% 66% / .5); }
+.fu-if::before, .fu-if::after { content: ""; height: 1px; flex: 1; }
+.fu-if::before { background: linear-gradient(to right, transparent, hsl(240 6% 15%)); }
+.fu-if::after { background: linear-gradient(to left, transparent, hsl(240 6% 15%)); }
+.fu-row { margin-top: 6px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.fu-then { z-index: 1; transform-origin: 0 0; transform: translate(var(--fu-tx, 0px), var(--fu-ty, 0px)) scale(var(--fu-sx, 1), var(--fu-sy, 1)); opacity: .5; transition: transform 300ms var(--fu-ease), opacity 200ms ease; cursor: pointer; }
+.fu-then:not([data-ready]) { visibility: hidden; }
+.fu-reveal[data-hint="true"]:not([data-open="true"]) .fu-then { transform: translate(var(--fu-tx, 0px), calc(var(--fu-ty, 0px) + var(--fu-nudge, 0px))) scale(var(--fu-sx, 1), var(--fu-sy, 1)); opacity: .6; transition-duration: 180ms; }
+.fu-reveal[data-open="true"] .fu-then { transform: none; opacity: 1; visibility: visible; }
+.fu-skin { position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(135deg, hsl(153 46% 25%), hsl(160 50% 19%)); transition: opacity 180ms ease 110ms; }
+.fu-reveal[data-open="true"] .fu-skin { opacity: 0; transition: opacity 180ms ease; }
+.fu-text { position: relative; opacity: 0; transition: opacity 70ms ease; }
+.fu-reveal[data-open="true"] .fu-text { opacity: 1; transition: opacity 160ms ease 110ms; }
+.fu-flow, .fu-late { opacity: 0; transform: translateY(-6px); pointer-events: none; transition: opacity 110ms ease, transform 220ms var(--fu-ease); }
+.fu-reveal[data-open="true"] .fu-flow, .fu-reveal[data-open="true"] .fu-late { opacity: 1; transform: none; pointer-events: auto; transition: opacity 200ms ease 60ms, transform 300ms var(--fu-ease) 30ms; }
+.fu-reveal[data-open="true"] .fu-late { transition-delay: 140ms, 110ms; }
+.fu-reveal.still, .fu-reveal.still * { transition: none !important; }
+
+/* RizzBot's words, at the bottom of the card: folded behind her page's quiet "Worked for 14s" row, shown on a press */
+.bar { border-top: 1px solid rgb(255 255 255 / .07); padding: 6px 4px 2px; display: flex; flex-direction: column; gap: 4px; }
+.bar .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 20px; }
+.bar .lab { display: flex; width: fit-content; align-items: center; gap: 4px; border: 0; background: none; border-radius: 4px; padding: 2px 4px; font-size: 11.5px; color: hsl(240 6% 66% / .55); transition: color .15s; }
+.bar .lab:hover { color: hsl(240 6% 66%); }
+.bar .lab svg { width: 12px; height: 12px; transition: transform .15s; }
+.bar[data-open="1"] .lab svg { transform: rotate(90deg); }
+.bar .full { font-size: 13px; line-height: 1.55; color: #d6d6dc; padding: 0 4px 6px; }
+.full p, .ans p { margin: 0; }
+.full p + p, .ans p + p { margin-top: .7em; }
+.mark { width: 18px; height: 18px; border-radius: 50%; flex: none; display: block; }
+.side { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: hsl(240 6% 66% / .8); flex: none; margin-top: 1px; }
+.foot { border-top: 1px solid rgb(255 255 255 / .07); display: flex; justify-content: flex-end; padding: 8px 8px 4px; }
+/* a message of the chat it quotes: that message's bubble, his blue or her grey; a line to send: the drafts' green */
+.q { display: inline-block; max-width: 100%; padding: .12em .55em; border-radius: 12px; font-family: var(--round); font-size: .93em; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; }
+.q.him { background: linear-gradient(135deg, hsl(211 100% 52% / .55), hsl(228 85% 58% / .55)); color: hsl(0 0% 100% / .92); border-bottom-right-radius: 5px; }
+.q.her { background: hsl(240 6% 18%); box-shadow: inset 0 0 0 1px hsl(240 6% 27%); color: hsl(220 14% 88%); border-bottom-left-radius: 5px; }
+.sp { display: inline-block; max-width: 100%; padding: 0 .5em; border-radius: .7em .7em .25em .7em; font-family: var(--round); font-size: .95em; white-space: normal; overflow-wrap: anywhere; color: #fff; background: var(--green); }
+/* chat style: his message to RizzBot (her page's quiet neutral bubble) and the answer */
+.talk { border-top: 1px solid rgb(255 255 255 / .07); padding: 10px 8px 6px; display: flex; flex-direction: column; gap: 8px; }
+.talk .mine { align-self: flex-end; max-width: 85%; background: hsl(240 6% 12%); color: hsl(220 14% 93% / .9); border-radius: 14px 14px 2px 14px; padding: 6px 11px; font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.talk .ans { display: flex; gap: 8px; align-items: flex-start; }
+.talk .ans > div { font-size: 13px; line-height: 1.55; color: #d6d6dc; flex: 1; min-width: 0; }
+.talk .ans .mark { margin-top: 1px; }
+/* "don't reply" and its kin: her page's row (hold-row.tsx): the call's icon where Send sits, a dashed bubble with the call, one sentence why under it */
+.hold { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: 8px; padding: 8px 4px; }
+.hold .hi { display: flex; min-height: 32px; width: 32px; align-items: center; justify-content: center; }
+.hold .hi svg { width: 17px; height: 17px; }
+.hold .hb { display: flex; min-width: 0; flex-direction: column; align-items: flex-end; gap: 4px; }
+.hold .call { max-width: 92%; border-radius: 16px 16px 2px 16px; border: 1px dashed; padding: 5px 12px; font: 12.5px/1.625 var(--round); }
+.hold .because { max-width: 100%; text-align: right; font-size: 11.5px; line-height: 1.4; color: hsl(240 6% 66%); }
+.err { margin: 0; padding: 6px 8px 2px; font-size: 12px; line-height: 1.4; color: #f87171; text-align: right; }
+/* a row in the card's place: Connect, Import */
+.lone { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; padding: 4px 4px 0; }
+.state-line { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #d6d6dc; }
+.cta { display: inline-flex; height: 32px; align-items: center; gap: 6px; border: 0; border-radius: 8px; background: hsl(350 89% 60%); color: #fff; padding: 0 12px; font-size: 13px; font-weight: 600; }
+.cta:hover { background: hsl(350 89% 55%); }
+/* a run going: the words, and her page's sweep under them (.job-sweep) */
+.working { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; padding: 4px 4px 0; }
+.working .what { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #d6d6dc; }
+.track { width: 220px; max-width: 100%; height: 3px; border-radius: 999px; background: rgb(255 255 255 / .07); overflow: hidden; }
+.sweep { height: 100%; width: 40%; border-radius: 999px; background: hsl(350 89% 60% / .8); animation: rzsweep 1.7s ease-in-out infinite; }
+@keyframes rzsweep { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+
+/* ---- the box: her page's composer ---- */
+.dock { padding: var(--box-room, 2px 16px 10px); position: relative; }
+/* (the tag sits on the box's top edge: the line over the box keeps clear of it) */
+.dock .err:not([hidden]) { margin-bottom: 6px; }
+.dock .err { width: auto; min-width: 0; text-align: left; padding: 0 4px 6px; }
+/* RizzBot's box must never be taken for the site's own field right under it (owner, 2026-11-30: a note meant
+   for RizzBot typed into her chat "would be really embarrassing"): it is RizzBot's red, all of it, with a tag
+   on its edge that says where its words go; under the keyboard its edge is solid red with a ring */
+.cbox { position: relative; border-radius: 12px; border: 1px solid hsl(350 89% 60% / .6); background: hsl(350 42% 10%); box-shadow: 0 8px 28px -10px rgba(0, 0, 0, .75); transition: border-color .15s, box-shadow .15s; }
+.cbox:has(textarea:focus-visible) { border-color: hsl(350 89% 62%); box-shadow: 0 0 0 3px hsl(350 89% 60% / .28), 0 8px 28px -10px rgba(0, 0, 0, .75); }
+.cbox .tag { position: absolute; top: -9px; left: 12px; z-index: 1; display: inline-flex; align-items: center; height: 17px; padding: 0 7px; border-radius: 999px; background: hsl(350 89% 60%); color: #fff; font: 600 10.5px/1 var(--round); letter-spacing: .02em; pointer-events: none; user-select: none; }
+.cbox .r1 { display: flex; align-items: flex-start; padding: 6px 6px 0; }
+/* a size up from her page's 14px: beside Tinder's own 17px field the smaller one read as too small (owner, 2026-11-29) */
+.cbox textarea { display: block; min-height: 34px; min-width: 0; flex: 1; resize: none; background: transparent; border: 0; padding: 6px; font-family: inherit; font-size: 16px; line-height: 22px; color: hsl(220 14% 93%); outline: none; scrollbar-width: none; margin: 0; }
+.cbox textarea:focus-visible { outline: none; }
+.cbox textarea { caret-color: hsl(350 89% 66%); }
+.cbox textarea::placeholder { color: hsl(350 45% 78% / .5); }
+.cbox textarea:disabled { opacity: .5; cursor: default; }
+.cbox .r2 { margin-top: 4px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid hsl(350 89% 60% / .16); padding: 6px; }
+.cbox .r2.dimmed { opacity: .7; }
+.cbox .l, .cbox .r { display: flex; align-items: center; gap: 4px; min-width: 0; position: relative; }
+.lvl, .open { display: flex; height: 28px; flex: none; align-items: center; gap: 4px; border-radius: 8px; border: 0; background: none; padding: 0 8px; font-size: 12px; color: hsl(240 6% 66%); transition: background .15s, color .15s; }
+.lvl:hover, .lvl[aria-expanded="true"], .open:hover { background: rgb(255 255 255 / .05); color: hsl(220 14% 93%); }
+.lvl[data-level="deep"] { color: #c4b5fd; }
+.lvl[data-level="fast"] { color: #7dd3fc; }
+.lvl span, .open span { font-weight: 500; }
+.lvl svg { width: 14px; height: 14px; }
+.lvl .c svg, .open svg { width: 12px; height: 12px; opacity: .6; }
+.open img { width: 14px; height: 14px; border-radius: 50%; display: block; }
+.menu { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 14; width: 256px; max-width: calc(100cqw - 44px); background: hsl(240 8% 6.5%); border: 1px solid hsl(240 6% 15%); border-radius: 10px; padding: 4px; box-shadow: 0 12px 32px rgb(0 0 0 / .6); display: none; flex-direction: column; }
+.menu[data-open="1"] { display: flex; }
+.menu button { display: flex; align-items: flex-start; gap: 10px; border: 0; background: none; border-radius: 6px; padding: 8px; text-align: left; color: hsl(220 14% 93%); }
+.menu button:hover { background: hsl(240 6% 15%); }
+.menu .words { flex: 1; min-width: 0; }
+.menu b { display: block; font-size: 14px; font-weight: 400; }
+.menu small { display: block; font-size: 12px; line-height: 1.375; color: hsl(240 6% 66%); }
+.menu svg { margin-top: 2px; color: hsl(240 6% 66%); }
+.menu .tick svg { color: hsl(220 14% 93%); }
+.sug { display: flex; height: 32px; min-width: 100px; flex: none; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 8px; background: hsl(350 89% 60%); padding: 0 12px; font-size: 13px; font-weight: 600; color: #fff; transition: background .15s; }
+.sug:hover { background: hsl(350 89% 60% / .9); }
+.sug[disabled] { opacity: .5; pointer-events: none; }
+.sug .up svg { margin-left: -3px; }
+`;
+	var PEEK_PX = 5;
+	var NUDGE_PX = 2;
+	var JUST_OPENED_MS = 2e3;
+	var NOTE_MS = 7e3;
+	var InChat = class {
+		doc;
+		win;
+		on;
+		page;
+		cardHost;
+		cardWrap;
+		boxHost;
+		boxWrap;
+		view = {
+			card: { kind: "none" },
+			box: {
+				show: false,
+				busy: false
+			}
+		};
+		cardKey = "";
+		openSet = null;
+		openFollow = new Set();
+		measures = [];
+		level = "normal";
+		cardError = null;
+		boxError = null;
+		note = null;
+		noteTimer = null;
+		field = null;
+		sug = null;
+		lvl = null;
+		menu = null;
+		row2 = null;
+		boxErr = null;
+		wasCard = false;
+		watching = false;
+		typing = false;
+		boxRoot = null;
+		stuck = false;
+		cardPlacedFor = null;
+		match = null;
+		hasMessages = null;
+		listless = null;
+		footFor = null;
+		matchSince = 0;
+		dockWrap = null;
+		cardShown = "";
+		boxFor = null;
+		constructor(doc, win, on, level, page) {
+			this.doc = doc;
+			this.win = win;
+			this.on = on;
+			this.page = page;
+			this.level = isLevel(level) ? level : "normal";
+			[this.cardHost, this.cardWrap] = this.shadow("card");
+			[this.boxHost, this.boxWrap, this.boxRoot] = this.shadow("box");
+			this.dress();
+			this.buildBox();
+			this.guardKeys();
+		}
+		guardKeys() {
+			let taken = false;
+			let wentAt = -1e9;
+			const boxEnter = (e) => e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing;
+			const sends = (e) => e.key === "Enter" && !e.shiftKey && !e.isComposing;
+			const swallow = (e) => {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+			};
+			const inSiteField = (e) => {
+				const spot = this.page.spot();
+				const at = e.target;
+				return !!spot && spot.id === this.match && !!at && typeof at.nodeType === "number" && (at === spot.field || spot.field.contains(at));
+			};
+			const onKey = (e) => {
+				if (e.target === this.boxHost || e.composedPath().includes(this.boxHost)) {
+					if (e.key === "Escape") {
+						e.stopPropagation();
+						if (e.type === "keydown") this.toggleMenu(false);
+						return;
+					}
+					e.stopImmediatePropagation();
+					if (e.type === "keydown" && boxEnter(e) && this.boxRoot?.activeElement === this.field) {
+						e.preventDefault();
+						if (this.field?.value.trim()) this.press();
+					}
+					return;
+				}
+				if (e.key !== "Enter") return;
+				if (e.type !== "keydown") {
+					if (!taken) return;
+					swallow(e);
+					if (e.type === "keyup") taken = false;
+					return;
+				}
+				if (e.repeat && taken) return swallow(e);
+				taken = false;
+				if (!sends(e) || !this.boxHost.isConnected || !this.view.box.show) return;
+				const holds = !!this.field?.value.trim();
+				const justWent = this.win.performance.now() - wentAt <= inchatTiming.enterGraceMs;
+				if (!holds && !justWent || !inSiteField(e)) return;
+				swallow(e);
+				taken = true;
+				if (justWent) return;
+				const busy = this.view.box.busy;
+				this.say(busy ? `Nothing was sent on ${this.page.name}. RizzBot is busy and its box still has your text: wait, or clear the box to send on ${this.page.name}.` : `Enter went to RizzBot, because its box had your text. Nothing was sent on ${this.page.name}.`);
+				if (busy) return;
+				wentAt = this.win.performance.now();
+				this.press();
+			};
+			for (const type of [
+				"keydown",
+				"keypress",
+				"keyup"
+			]) this.win.addEventListener(type, onKey, true);
+		}
+		say(text) {
+			this.note = text;
+			if (this.noteTimer !== null) this.win.clearTimeout(this.noteTimer);
+			this.noteTimer = this.win.setTimeout(() => {
+				this.noteTimer = null;
+				this.note = null;
+				this.boxResized(() => this.face());
+			}, NOTE_MS);
+			this.boxResized(() => this.face());
+		}
+		dress() {
+			const f = this.page.bubbleFont;
+			const font = typeof f === "function" ? f() : f ?? "";
+			for (const wrap of [this.cardWrap, this.boxWrap]) {
+				if (font && wrap.style.getPropertyValue("--bub-font") !== font) wrap.style.setProperty("--bub-font", font);
+				if (this.page.cardRoom && wrap.style.getPropertyValue("--card-room") !== this.page.cardRoom) wrap.style.setProperty("--card-room", this.page.cardRoom);
+				if (this.page.boxRoom && wrap.style.getPropertyValue("--box-room") !== this.page.boxRoom) wrap.style.setProperty("--box-room", this.page.boxRoom);
+			}
+		}
+		shadow(part) {
+			const host = this.doc.createElement("rizzbot-connect-inchat");
+			host.setAttribute("data-part", part);
+			const root = closedShadow(host);
+			const style = this.doc.createElement("style");
+			style.textContent = CSS$1;
+			root.appendChild(style);
+			const wrap = this.doc.createElement("div");
+			wrap.className = "wrap";
+			root.appendChild(wrap);
+			return [
+				host,
+				wrap,
+				root
+			];
+		}
+		el(tag, cls, text) {
+			const n = this.doc.createElement(tag);
+			if (cls) n.className = cls;
+			if (text !== void 0) n.textContent = text;
+			return n;
+		}
+		icon(name, cls) {
+			const s = this.el("span", cls);
+			if (!cls) s.style.display = "contents";
+			s.innerHTML = ICON$1[name];
+			return s;
+		}
+		spinner() {
+			return this.icon("loader", "spin");
+		}
+		button(cls, label, press) {
+			const b = this.el("button", cls);
+			b.type = "button";
+			b.setAttribute("aria-label", label);
+			b.addEventListener("click", press);
+			return b;
+		}
+		mark() {
+			const img = this.el("img", "mark");
+			img.src = LOGO;
+			img.alt = "RizzBot";
+			return img;
+		}
+		words(into, text, msgs) {
+			for (const p of paragraphs(text)) {
+				const el = this.el("p");
+				el.append(...pieceNodes(this.doc, p, msgs));
+				into.append(el);
+			}
+			return into;
+		}
+		render(view, errors = {}, match = null, hasMessages = null) {
+			this.view = view;
+			if (match !== this.match) {
+				this.matchSince = this.win.performance.now();
+				this.footFor = null;
+				this.cardHeight = 0;
+				this.note = null;
+				if (this.noteTimer !== null) this.win.clearTimeout(this.noteTimer);
+				this.noteTimer = null;
+			}
+			this.match = match;
+			this.hasMessages = hasMessages;
+			this.cardError = errors.card ?? null;
+			this.boxError = errors.box ?? null;
+			this.draw();
+		}
+		setLevel(level) {
+			const next = isLevel(level) ? level : "normal";
+			if (next === this.level) return;
+			this.level = next;
+			this.drawLevel();
+		}
+		boxText() {
+			return this.field?.value ?? "";
+		}
+		clearBox() {
+			this.setBox("");
+		}
+		setBox(text) {
+			if (!this.field || this.field.value === text) return;
+			this.field.value = text;
+			this.boxResized(() => {
+				const grew = this.grow();
+				return this.face() || grew;
+			});
+		}
+		draw() {
+			const parts = this.page.spot();
+			const stick = this.page.atFoot(parts?.scroller ?? null);
+			const msgs = parts && this.view.card.kind === "drafts" ? this.page.messages() : [];
+			const key = JSON.stringify([
+				this.view.card,
+				this.cardError,
+				this.view.card.kind === "drafts" && this.openSet === this.view.card.drafts.id,
+				msgs.length,
+				msgs[msgs.length - 1]?.text ?? ""
+			]);
+			const rebuilt = key !== this.cardKey;
+			if (rebuilt) {
+				this.cardKey = key;
+				this.dress();
+				this.cardWrap.textContent = "";
+				this.measures = [];
+				const card = this.buildCard(this.view.card, msgs);
+				const v = this.view.card;
+				const shown = v.kind === "none" ? "" : `${this.match}|${v.kind}|${v.kind === "drafts" ? v.drafts.id : ""}`;
+				if (card && shown !== this.cardShown) {
+					card.classList.add("enter");
+					card.addEventListener("animationend", (e) => {
+						if (e.target === card) card.classList.remove("enter");
+					});
+				}
+				this.cardShown = shown;
+				if (card) this.cardWrap.appendChild(card);
+				if (this.cardHost.isConnected) this.entranceOver();
+			}
+			const boxMoved = this.face();
+			this.place();
+			this.measure();
+			this.settle();
+			if ((rebuilt || boxMoved) && stick && parts?.scroller) this.page.toFoot(parts.scroller);
+		}
+		measure() {
+			for (const m of this.measures) m();
+		}
+		cardHeight = 0;
+		cardOn = false;
+		settle() {
+			if (this.cardOn && !this.cardHost.isConnected) return;
+			const h = this.cardHost.isConnected ? this.cardHost.offsetHeight : 0;
+			const delta = h - this.cardHeight;
+			if (!delta) return;
+			const scroller = this.page.spot()?.scroller ?? null;
+			if (!scroller || !this.page.grew) return;
+			this.page.grew(scroller, delta);
+			this.cardHeight = h;
+		}
+		buildCard(v, msgs) {
+			if (v.kind === "none") return null;
+			const block = this.el("div", "block");
+			if (v.kind === "drafting") {
+				const w = this.el("div", "working");
+				const what = this.el("div", "what");
+				what.append(this.spinner(), this.doc.createTextNode(stageWords(v.stage)));
+				const track = this.el("div", "track");
+				track.append(this.el("div", "sweep"));
+				w.append(what, track);
+				block.append(w);
+				return block;
+			}
+			if (v.kind !== "drafts") {
+				const lone = this.el("div", "lone");
+				const line = this.el("span", "state-line");
+				if (v.kind === "connect") {
+					line.append(this.mark(), this.doc.createTextNode("Connect RizzBot to see her drafts here"));
+					const b = this.button("cta", "Connect RizzBot", () => this.on.onConnect());
+					b.textContent = "Connect";
+					lone.append(line, b);
+				} else if (v.kind === "import") {
+					line.append(this.mark(), this.doc.createTextNode(v.say ?? `${v.name} is not in RizzBot yet`));
+					const b = this.button("cta", v.press ?? `Import ${v.name}`, () => this.on.onImport());
+					b.textContent = v.press ?? `Import ${v.name}`;
+					lone.append(line, b);
+				} else {
+					line.append(this.spinner(), this.doc.createTextNode(v.say ?? `Importing ${v.name}`));
+					lone.append(line);
+				}
+				block.append(lone);
+				return block;
+			}
+			const d = v.drafts;
+			const card = this.el("div", "card");
+			if (d.hold) card.append(this.holdRow(d.hold));
+			const pending = d.grading;
+			d.lines.forEach((line, i) => card.append(this.row(d, line, v.sending, pending, i === d.lines.length - 1)));
+			const side = v.sending ? `sending ${Math.min(v.sending.done + 1, v.sending.of)} of ${v.sending.of}` : v.working ? v.working : pending && !d.lines.every((l) => l.grade) ? "grading" : null;
+			const sideEl = () => {
+				const s = this.el("span", "side");
+				s.append(this.spinner(), this.doc.createTextNode(side));
+				return s;
+			};
+			if (d.ask) {
+				const talk = this.el("div", "talk");
+				talk.append(this.el("div", "mine", d.ask));
+				if (d.words) {
+					const ans = this.el("div", "ans");
+					ans.append(this.mark(), this.words(this.el("div"), d.words, msgs));
+					talk.append(ans);
+				}
+				if (side) talk.append(sideEl());
+				card.append(talk);
+			} else if (d.words) {
+				const open = this.openSet === d.id;
+				const bar = this.el("div", "bar");
+				bar.setAttribute("data-open", open ? "1" : "0");
+				const top = this.el("div", "top");
+				const lab = this.button("lab", open ? "fold RizzBot's words" : "read RizzBot's words", () => {
+					this.openSet = open ? null : d.id;
+					this.draw();
+				});
+				lab.setAttribute("aria-expanded", String(open));
+				lab.append(this.doc.createTextNode(workedWords(d.worked)), this.icon("right"));
+				top.append(lab);
+				if (side) top.append(sideEl());
+				bar.append(top);
+				if (open) bar.append(this.words(this.el("div", "full"), d.words, msgs));
+				card.append(bar);
+			} else if (side) {
+				const foot = this.el("div", "foot");
+				foot.append(sideEl());
+				card.append(foot);
+			}
+			if (this.cardError) card.append(this.el("p", "err", this.cardError));
+			block.append(card);
+			return block;
+		}
+		holdRow(h) {
+			const { icon, tone } = HOLD$1[h.kind];
+			const row = this.el("div", "hold");
+			const hi = this.icon(icon, "hi");
+			hi.style.color = `hsl(${tone})`;
+			const hb = this.el("div", "hb");
+			const call = this.el("span", "call", h.title.toLowerCase());
+			call.style.color = `hsl(${tone})`;
+			call.style.borderColor = `hsl(${tone} / 0.65)`;
+			hb.append(call);
+			if (h.why) hb.append(this.el("span", "because", h.why));
+			row.append(hi, hb);
+			return row;
+		}
+		row(d, line, sending, pending, last) {
+			const busy = sending?.line === line.index;
+			const row = this.el("div", `rowd${sending && !busy ? " dim" : ""}${last ? " last" : ""}`);
+			const ctl = this.el("span", "ctl");
+			const plane = this.button("plane", busy ? "sending" : `send this line on ${this.page.name}`, () => this.on.onSend(d.id, line));
+			plane.title = `Send on ${this.page.name}`;
+			plane.append(busy ? this.spinner() : this.icon("send"));
+			if (sending) plane.disabled = true;
+			ctl.append(plane);
+			if (line.why) {
+				const info = this.hoverOnly(this.button("seat", "why this line", () => {}));
+				info.append(this.icon("info"));
+				const pop = this.el("div", "pop");
+				pop.setAttribute("role", "tooltip");
+				pop.append(this.el("p", "lbl", "Why this line"), this.el("p", "why", line.why));
+				ctl.append(info, pop);
+			}
+			const bubs = this.el("div", "bubs");
+			const drawn = bubblesOf(line.text).map((b, j) => this.el("div", `bub${busy && j < sending.done ? " gone" : ""}`, b));
+			bubs.append(...drawn);
+			if (line.her && line.then && drawn.length) this.followUp(bubs, drawn[drawn.length - 1], `${d.id}:${line.index}`, line.her, line.then);
+			row.append(ctl, bubs);
+			if (line.grade) {
+				const hex = CHESS_HEX[line.grade.rating] ?? "#a1a1aa";
+				const seat = this.hoverOnly(this.button("seat g", line.grade.word, () => {}));
+				const img = this.el("img");
+				img.src = CHESS_ICON[line.grade.rating] ?? "";
+				img.alt = line.grade.word;
+				img.style.filter = `drop-shadow(0 0 6px ${hex}55)`;
+				seat.append(img);
+				const pop = this.el("div", "pop g");
+				pop.setAttribute("role", "tooltip");
+				const p = this.el("p");
+				const b = this.el("b", void 0, `${line.grade.word}.`);
+				b.style.color = hex;
+				p.append(b);
+				if (line.grade.we) p.append(this.doc.createTextNode(` ${line.grade.we}`));
+				pop.append(p);
+				row.append(seat, pop);
+			} else if (pending) {
+				const seat = this.el("span", "seat g");
+				seat.title = "grading";
+				seat.append(this.spinner());
+				row.append(seat);
+			}
+			return row;
+		}
+		hoverOnly(b) {
+			b.addEventListener("click", () => b.blur());
+			return b;
+		}
+		followUp(bubs, anchor, key, her, then) {
+			const lines = (t) => t.split("\n").map((b) => b.trim()).filter(Boolean);
+			const thenLines = lines(then);
+			if (!thenLines.length) return;
+			const reveal = this.el("div", "fu-reveal still");
+			const inner = this.el("div");
+			const flow = this.el("div", "fu-flow");
+			flow.append(this.el("div", "fu-if", "if she says"), ...lines(her).map((b) => this.el("div", "bub her", b)));
+			const rowEl = this.el("div", "fu-row");
+			const f = this.el("div", "bub fu-then");
+			f.setAttribute("role", "button");
+			f.tabIndex = 0;
+			f.append(this.el("span", "fu-skin"), this.el("span", "fu-text", thenLines[0]));
+			rowEl.append(f, ...thenLines.slice(1).map((b) => this.el("div", "bub fu-late", b)));
+			inner.append(flow, rowEl);
+			reveal.append(inner);
+			const set = (open) => {
+				reveal.setAttribute("data-open", String(open));
+				f.setAttribute("aria-expanded", String(open));
+				f.setAttribute("aria-label", open ? "hide her likely reply and your next message" : "show her likely reply and your next message");
+			};
+			set(this.openFollow.has(key));
+			const toggle = () => {
+				const open = !this.openFollow.has(key);
+				if (open) this.openFollow.add(key);
+				else this.openFollow.delete(key);
+				const scroller = this.page.spot()?.scroller ?? null;
+				const stick = this.page.atFoot(scroller);
+				reveal.classList.remove("still");
+				set(open);
+				if (stick && scroller) for (const ms of [
+					120,
+					240,
+					340
+				]) this.win.setTimeout(() => this.page.toFoot(scroller), ms);
+			};
+			const hint = (on) => reveal.setAttribute("data-hint", String(on));
+			const zone = this.el("span", "fu-zone");
+			zone.setAttribute("aria-hidden", "true");
+			for (const t of [zone, f]) {
+				t.addEventListener("click", toggle);
+				t.addEventListener("pointerenter", (e) => {
+					if (e.pointerType === "mouse") hint(true);
+				});
+				t.addEventListener("pointerleave", () => hint(false));
+			}
+			f.addEventListener("keydown", (e) => {
+				if (e.key === "Enter" || e.key === " ") {
+					e.preventDefault();
+					toggle();
+				}
+			});
+			anchor.append(zone);
+			bubs.append(reveal);
+			this.measures.push(() => {
+				const op = f.offsetParent;
+				if (!op || !anchor.isConnected || !f.offsetWidth || !f.offsetHeight) return;
+				const pr = op.getBoundingClientRect();
+				const ar = anchor.getBoundingClientRect();
+				const left = ar.left - pr.left - op.clientLeft + 10;
+				const top = ar.top - pr.top - op.clientTop + 8;
+				const w = Math.max(8, ar.width - 20);
+				const h = ar.height - 8 + PEEK_PX;
+				f.style.setProperty("--fu-tx", `${(left - f.offsetLeft).toFixed(2)}px`);
+				f.style.setProperty("--fu-ty", `${(top - f.offsetTop).toFixed(2)}px`);
+				f.style.setProperty("--fu-sx", (w / f.offsetWidth).toFixed(4));
+				f.style.setProperty("--fu-sy", (h / f.offsetHeight).toFixed(4));
+				f.style.setProperty("--fu-nudge", `${NUDGE_PX}px`);
+				f.setAttribute("data-ready", "true");
+			});
+		}
+		buildBox() {
+			const dock = this.el("div", "dock");
+			this.boxErr = this.el("p", "err");
+			this.boxErr.hidden = true;
+			const box = this.el("div", "cbox");
+			const r1 = this.el("div", "r1");
+			const ta = this.el("textarea");
+			ta.rows = 1;
+			ta.setAttribute("aria-label", "message to RizzBot");
+			ta.placeholder = "to RizzBot: ask anything, tweak a line, or press Suggest";
+			ta.addEventListener("input", () => {
+				this.boxResized(() => {
+					const grew = this.grow();
+					return this.face() || grew;
+				});
+			});
+			this.field = ta;
+			r1.append(ta);
+			const tag = this.el("span", "tag", "to RizzBot");
+			tag.setAttribute("aria-hidden", "true");
+			const r2 = this.el("div", "r2");
+			this.row2 = r2;
+			const left = this.el("div", "l");
+			const lvl = this.button("lvl", "answer level", () => this.toggleMenu());
+			lvl.title = "how hard RizzBot thinks";
+			this.lvl = lvl;
+			const menu = this.el("div", "menu");
+			menu.setAttribute("role", "menu");
+			this.menu = menu;
+			const open = this.button("open", "open her in RizzBot", () => this.on.onOpen());
+			open.title = "open her in RizzBot";
+			const logo = this.el("img");
+			logo.src = LOGO;
+			logo.alt = "";
+			open.append(logo, this.el("span", void 0, "Open in RizzBot"), this.icon("out"));
+			left.append(lvl, menu, open);
+			const right = this.el("div", "r");
+			const sug = this.button("sug", "Suggest the next line", () => this.press());
+			this.sug = sug;
+			right.append(sug);
+			r2.append(left, right);
+			box.append(tag, r1, r2);
+			dock.append(this.boxErr, box);
+			const dockWrap = this.el("div", "dockwrap");
+			dockWrap.addEventListener("animationend", (e) => {
+				if (e.target === dockWrap) dockWrap.classList.remove("enter");
+			});
+			dockWrap.append(dock);
+			this.dockWrap = dockWrap;
+			this.boxWrap.append(dockWrap);
+			this.drawLevel();
+			this.doc.addEventListener("pointerdown", (e) => {
+				if (this.menu?.getAttribute("data-open") === "1" && e.target !== this.boxHost) this.toggleMenu(false);
+			}, true);
+		}
+		press() {
+			if (!this.field || this.view.box.busy) return;
+			const text = this.field.value.trim();
+			if (text) this.on.onAsk(text, this.level);
+			else this.on.onSuggest(this.level);
+		}
+		toggleMenu(open = this.menu?.getAttribute("data-open") !== "1") {
+			if (!this.menu || !this.lvl) return;
+			this.menu.setAttribute("data-open", open ? "1" : "0");
+			this.lvl.setAttribute("aria-expanded", String(open));
+		}
+		drawLevel() {
+			if (!this.lvl || !this.menu) return;
+			const cur = LEVELS.find((l) => l.id === this.level);
+			this.lvl.textContent = "";
+			this.lvl.setAttribute("data-level", cur.id);
+			this.lvl.setAttribute("aria-label", `answer level: ${cur.label}`);
+			this.lvl.append(this.icon(cur.icon), this.el("span", void 0, cur.label), this.icon("chev", "c"));
+			this.menu.textContent = "";
+			for (const l of LEVELS) {
+				const b = this.button("", l.label, () => {
+					this.level = l.id;
+					this.on.onLevel(l.id);
+					this.drawLevel();
+					this.toggleMenu(false);
+				});
+				b.setAttribute("role", "menuitem");
+				const words = this.el("span", "words");
+				words.append(this.el("b", void 0, l.label), this.el("small", void 0, l.about));
+				b.append(this.icon(l.icon), words);
+				if (l.id === this.level) b.append(this.icon("check", "tick"));
+				this.menu.append(b);
+			}
+		}
+		grow() {
+			const ta = this.field;
+			if (!ta) return false;
+			const was = ta.style.height;
+			ta.style.height = "auto";
+			ta.style.height = ta.value ? `${Math.min(ta.scrollHeight, 144)}px` : `34px`;
+			return ta.style.height !== was;
+		}
+		boxResized(change) {
+			const scroller = this.page.spot()?.scroller ?? null;
+			const stick = this.page.atFoot(scroller);
+			if (change() && stick && scroller) this.page.toFoot(scroller);
+		}
+		face() {
+			const sug = this.sug;
+			if (!sug || !this.field) return false;
+			const busy = this.view.box.busy;
+			const going = this.view.card.kind === "drafts" && !!this.view.card.sending;
+			if (this.field.disabled !== going) this.field.disabled = going;
+			const has = !!this.field.value.trim();
+			const face = busy ? "busy" : has ? "send" : "suggest";
+			if (sug.getAttribute("data-face") !== face) {
+				sug.setAttribute("data-face", face);
+				sug.textContent = "";
+				if (busy) sug.append(this.spinner());
+				else if (has) sug.append(this.icon("up", "up"), this.el("span", void 0, "Send"));
+				else sug.append(this.icon("spark"), this.el("span", void 0, "Suggest"));
+				sug.setAttribute("aria-label", has ? "send to RizzBot" : "Suggest the next line");
+				sug.title = has ? "send to RizzBot (enter)" : "Suggest the next line";
+			}
+			sug.disabled = busy;
+			this.row2?.classList.toggle("dimmed", busy);
+			const err = this.boxErr;
+			const line = this.boxError ?? this.note;
+			if (!err || err.hidden === !line && err.textContent === (line ?? "")) return false;
+			err.hidden = !line;
+			err.textContent = line ?? "";
+			return true;
+		}
+		place() {
+			const parts = this.page.spot();
+			if ((parts?.id ?? null) !== this.match) {
+				if (this.cardHost.isConnected) this.cardHost.remove();
+				this.cardOn = false;
+				if (parts) this.cardHeight = 0;
+				if (this.boxHost.isConnected) this.boxHost.remove();
+				this.wasCard = false;
+				this.typing = false;
+				this.footFor = null;
+				if (parts && !this.telling) {
+					this.telling = true;
+					try {
+						this.on.onChat();
+					} finally {
+						this.telling = false;
+					}
+				}
+				return;
+			}
+			const wantCard = !!parts && this.view.card.kind !== "none";
+			const wantBox = !!parts && this.view.box.show;
+			if (this.cardHost.isConnected) this.stuck = this.page.atFoot(parts?.scroller ?? null);
+			if (this.boxHost.isConnected) this.typing = this.boxRoot?.activeElement === this.field;
+			const stick = this.wasCard ? this.stuck : this.page.atFoot(parts?.scroller ?? null);
+			let moved = false;
+			if (wantBox) {
+				if (parts.row.previousSibling !== this.boxHost) {
+					if (this.boxFor !== parts.id && this.dockWrap) {
+						const wrap = this.dockWrap;
+						wrap.classList.remove("enter");
+						wrap.offsetWidth;
+						wrap.classList.add("enter");
+						this.win.setTimeout(() => wrap.classList.remove("enter"), 420);
+						if (stick) this.holdFoot(parts.id, 300);
+					}
+					this.boxFor = parts.id;
+					parts.row.before(this.boxHost);
+					moved = true;
+					this.grow();
+					const active = this.doc.activeElement;
+					if (this.typing && (!active || active === this.doc.body)) this.field?.focus();
+				}
+			} else {
+				if (this.boxHost.isConnected) this.boxHost.remove();
+				this.boxFor = null;
+			}
+			const going = this.view.card.kind === "drafts" && !!this.view.card.sending;
+			const held = !!parts && this.footFor === parts.id && going;
+			const foot = !!parts && (!parts.log || held);
+			if (!parts || parts.log) this.listless = null;
+			if (wantCard && foot && this.footFor !== parts.id && !this.footNow(parts.id)) {
+				if (this.cardHost.isConnected) this.cardHost.remove();
+				this.cardOn = false;
+			} else if (wantCard) {
+				if (this.cardWrap.getAttribute("data-foot") !== (foot ? "1" : "0")) this.cardWrap.setAttribute("data-foot", foot ? "1" : "0");
+				if (!foot) {
+					this.footFor = null;
+					this.cardOn = true;
+					if (parts.log.nextSibling !== this.cardHost) {
+						parts.log.after(this.cardHost);
+						moved = true;
+						const first = this.cardPlacedFor !== parts.id;
+						this.cardPlacedFor = parts.id;
+						if (stick || first && this.win.performance.now() - this.matchSince < JUST_OPENED_MS) this.holdFoot(parts.id, 300);
+					}
+				} else {
+					this.footFor = parts.id;
+					const before = wantBox ? this.boxHost : parts.row;
+					this.cardOn = true;
+					if (before.previousSibling !== this.cardHost) {
+						before.before(this.cardHost);
+						moved = true;
+					}
+				}
+			} else {
+				if (this.cardHost.isConnected) this.cardHost.remove();
+				this.cardOn = false;
+				this.footFor = null;
+			}
+			if (moved) this.measure();
+			this.settle();
+			if (moved && this.cardHost.isConnected) this.entranceOver();
+			if (moved && stick && parts?.scroller) this.page.toFoot(parts.scroller);
+			this.wasCard = this.cardHost.isConnected;
+		}
+		telling = false;
+		entranceOver() {
+			const block = this.cardWrap.querySelector(".block.enter");
+			if (block) this.win.setTimeout(() => block.classList.remove("enter"), 420);
+		}
+		footNow(id) {
+			if (this.hasMessages === false) return true;
+			const now = this.win.performance.now();
+			if (this.listless?.id !== id) this.listless = {
+				id,
+				since: now
+			};
+			return now - this.listless.since >= (this.hasMessages ? inchatTiming.footKnownMs : inchatTiming.footMs);
+		}
+		holdFoot(match, ms) {
+			const until = this.win.performance.now() + ms;
+			const foot = () => {
+				const p = this.page.spot();
+				if (p?.id === match && p.scroller) this.page.toFoot(p.scroller);
+				return this.win.performance.now() < until;
+			};
+			const frame = () => {
+				if (foot()) this.win.requestAnimationFrame(frame);
+			};
+			this.win.requestAnimationFrame(frame);
+			this.win.setTimeout(foot, ms + 20);
+		}
+		watch() {
+			if (this.watching) return;
+			this.watching = true;
+			this.field?.addEventListener("focus", () => this.typing = true);
+			let queued = false;
+			const obs = new this.win.MutationObserver(() => {
+				if (queued) return;
+				queued = true;
+				this.win.setTimeout(() => {
+					queued = false;
+					this.place();
+				}, 0);
+			});
+			const root = this.doc.body ?? this.doc.documentElement;
+			obs.observe(root, {
+				childList: true,
+				subtree: true
+			});
+			this.win.setInterval(() => {
+				this.place();
+				this.measure();
+			}, inchatTiming.clockMs);
+			this.win.addEventListener("resize", () => this.measure());
+			const Sizes = this.win.ResizeObserver;
+			if (Sizes) new Sizes(() => this.settle()).observe(this.cardHost);
+			this.place();
+		}
+	};
+	function stageWords(stage) {
+		const t = (stage ?? "").trim();
+		if (!t || /^drafting( replies)?$/i.test(t)) return "Drafting replies";
+		return t.charAt(0).toUpperCase() + t.slice(1);
+	}
+	function workedWords(seconds) {
+		if (!seconds || seconds < 1) return "Why these";
+		if (seconds < 60) return `Worked for ${seconds}s`;
+		const m = Math.floor(seconds / 60);
+		return seconds % 60 ? `Worked for ${m}m ${seconds % 60}s` : `Worked for ${m}m`;
+	}
+	var NOTHING = {
+		card: { kind: "none" },
+		box: {
+			show: false,
+			busy: false
+		}
+	};
+	function inChatView(s) {
+		switch (s.offer.kind) {
+			case "connect": return {
+				card: { kind: "connect" },
+				box: {
+					show: false,
+					busy: false
+				}
+			};
+			case "import": return {
+				card: {
+					kind: "import",
+					name: s.offer.name,
+					...s.offer.say ? { say: s.offer.say } : {},
+					...s.offer.press ? { press: s.offer.press } : {}
+				},
+				box: {
+					show: false,
+					busy: false
+				}
+			};
+			case "importing": return {
+				card: {
+					kind: "importing",
+					name: s.offer.name,
+					...s.offer.say ? { say: s.offer.say } : {}
+				},
+				box: {
+					show: false,
+					busy: false
+				}
+			};
+			case "in": break;
+			default: return NOTHING;
+		}
+		const box = {
+			show: true,
+			busy: s.drafting || !!s.sending
+		};
+		if (s.sending && s.shown) return {
+			card: {
+				kind: "drafts",
+				drafts: s.shown,
+				sending: s.sending,
+				working: null
+			},
+			box
+		};
+		const d = s.behind ? null : s.answer?.drafts ?? null;
+		if (d && d.id !== s.staleSet) return {
+			card: {
+				kind: "drafts",
+				drafts: d,
+				sending: null,
+				working: s.drafting ? s.answer?.job?.stage ?? "drafting" : null
+			},
+			box
+		};
+		if (s.drafting) return {
+			card: {
+				kind: "drafting",
+				stage: s.answer?.job?.stage ?? null
+			},
+			box
+		};
+		return {
+			card: { kind: "none" },
+			box
+		};
+	}
+	var OURS = "rizzbot-connect-inchat";
+	var ofPage = (el) => Array.from(el?.children ?? []).filter((c) => c.localName !== OURS);
+	var style = (win, el) => win.getComputedStyle(el);
+	var scrolls = (win, el) => /(auto|scroll)/.test(style(win, el).overflowY);
+	var reversed = (win, el) => style(win, el).flexDirection === "column-reverse";
+	var HEADER = "[data-pagelet=\"IGDInboxHeaderOffMsys\"]";
+	var MESSAGES = "[data-pagelet=\"IGDMessagesList\"]";
+	var COMPOSER = "[data-pagelet=\"IGDComposerForCannes\"]";
+	var FIELD = "[contenteditable=\"true\"][role=\"textbox\"]";
+	var CONTROL = "[role=\"button\"], button";
+	var found = new WeakMap();
+	function inColumn(composer, sel) {
+		for (let n = composer.parentElement; n; n = n.parentElement) {
+			const named = n.querySelectorAll(sel);
+			if (named.length) return named.length === 1 ? named[0] : null;
+		}
+		return null;
+	}
+	function scrollerOf(doc, win, region) {
+		const kept = found.get(doc);
+		if (kept && region.contains(kept) && reversed(win, kept)) return kept;
+		for (const el of [region, ...Array.from(region.querySelectorAll("div")).slice(0, 12)]) {
+			if (!reversed(win, el) || !scrolls(win, el)) continue;
+			found.set(doc, el);
+			return el;
+		}
+		return null;
+	}
+	var NOT_PEOPLE = new Set([
+		"direct",
+		"explore",
+		"reels",
+		"reel",
+		"stories",
+		"p",
+		"tv",
+		"accounts",
+		"about",
+		"legal",
+		"developer",
+		"web",
+		"api",
+		"graphql",
+		"static",
+		"settings",
+		"notifications",
+		"your_activity",
+		"create",
+		"threads",
+		"help",
+		"press",
+		"jobs",
+		"blog",
+		"download",
+		"privacy",
+		"terms"
+	]);
+	function handleOf(a) {
+		const h = /^\/([A-Za-z0-9._]{1,30})\/?$/.exec((a.getAttribute("href") ?? "").replace(/^https:\/\/www\.instagram\.com/, "").replace(/[?#].*$/, ""))?.[1]?.toLowerCase() ?? null;
+		return h && !NOT_PEOPLE.has(h) ? h : null;
+	}
+	function ownerOf(row) {
+		const header = inColumn(row, HEADER);
+		for (const a of Array.from(header?.querySelectorAll("a[href]") ?? [])) {
+			const h = handleOf(a);
+			if (h) return h;
+		}
+		return null;
+	}
+	function chatParts$1(doc, win) {
+		const id = threadFromPath(win.location.pathname);
+		if (!id) return null;
+		const field = doc.querySelector(`${COMPOSER} ${FIELD}`);
+		const row = field?.closest(COMPOSER) ?? null;
+		if (!field || !row) return null;
+		const region = inColumn(row, MESSAGES);
+		const scroller = region ? scrollerOf(doc, win, region) : null;
+		const blocks = ofPage(ofPage(scroller)[0] ?? null);
+		const log = blocks.find((b) => b.querySelector("[role=\"article\"]")) ?? blocks[0] ?? null;
+		return {
+			id,
+			owner: ownerOf(row),
+			field,
+			row,
+			scroller: log ? scroller : null,
+			log
+		};
+	}
+	function controlsOf(parts) {
+		return new Set(parts.row.querySelectorAll(CONTROL));
+	}
+	var ZERO_WIDTH$1 = new RegExp(String.fromCharCode(8203), "g");
+	function wordsOf(el) {
+		if (!el) return "";
+		let out = "";
+		const walk = (n) => {
+			if (n.nodeType === 3) out += n.nodeValue ?? "";
+			else if (n.nodeType === 1) {
+				const e = n;
+				if (e.localName === "img") out += e.getAttribute("alt") ?? "";
+				else for (const c of Array.from(e.childNodes)) walk(c);
+			}
+		};
+		walk(el);
+		return out.replace(ZERO_WIDTH$1, "").trim();
+	}
+	function fieldText(field) {
+		return wordsOf(field);
+	}
+	function sendButton(parts, before) {
+		const labelled = parts.row.querySelector("[role=\"button\"][aria-label=\"Send\"]");
+		if (labelled) return labelled;
+		if (!before) return null;
+		const fresh = Array.from(parts.row.querySelectorAll(CONTROL)).filter((b) => !before.has(b) && (parts.field.compareDocumentPosition(b) & 4) !== 0);
+		return fresh.length === 1 ? fresh[0] : null;
+	}
+	function fromOf(win, article, list, her) {
+		const label = article.parentElement?.querySelector("[aria-label^=\"React to message from \"]")?.getAttribute("aria-label") ?? null;
+		if (label && her) return label.slice(22).trim().toLowerCase() === her.toLowerCase() ? "her" : "him";
+		for (let n = article.parentElement, depth = 0; n && n !== list && depth < 6; n = n.parentElement, depth++) if (/^(flex-|flow-)?end$|^right$/.test(style(win, n).justifyContent)) return "him";
+		return "her";
+	}
+	function chatMessages$1(win, list, her) {
+		const out = [];
+		for (const article of Array.from(list?.querySelectorAll("[role=\"article\"]") ?? [])) {
+			const text = wordsOf(article.querySelector("[role=\"presentation\"]"));
+			if (text) out.push({
+				from: fromOf(win, article, list, her),
+				text
+			});
+		}
+		return out;
+	}
+	function ownBubbles$1(win, list, text, her) {
+		return chatMessages$1(win, list, her).filter((m) => m.from === "him" && m.text === text).length;
+	}
+	function atFoot(win, scroller) {
+		if (!scroller) return false;
+		if (reversed(win, scroller)) return Math.abs(scroller.scrollTop) < 80;
+		return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+	}
+	function toFoot(win, scroller) {
+		scroller.scrollTop = reversed(win, scroller) ? 0 : scroller.scrollHeight;
+	}
+	function grewAtFoot(win, scroller, delta) {
+		if (!reversed(win, scroller) || atFoot(win, scroller)) return;
+		scroller.scrollTop -= delta;
+	}
+	function bubbleFont(win, list) {
+		const words = list?.querySelector("[role=\"article\"] [role=\"presentation\"] span") ?? null;
+		if (!words) return null;
+		const s = style(win, words);
+		return s.fontSize && s.fontFamily ? `${s.fontSize}/${s.lineHeight && s.lineHeight !== "normal" ? s.lineHeight : "1.33"} ${s.fontFamily}` : null;
+	}
+	function chatPage$1(doc, win, her, messages) {
+		let font = null;
+		return {
+			name: "Instagram",
+			spot: () => {
+				const p = chatParts$1(doc, win);
+				const h = her()?.toLowerCase() ?? null;
+				return p && h && p.owner === h ? p : null;
+			},
+			messages,
+			atFoot: (scroller) => atFoot(win, scroller),
+			toFoot: (scroller) => toFoot(win, scroller),
+			grew: (scroller, delta) => grewAtFoot(win, scroller, delta),
+			bubbleFont: () => (font ??= bubbleFont(win, chatParts$1(doc, win)?.log ?? null)) ?? "15px/20px \"Segoe UI Historic\", \"Segoe UI\", Helvetica, Arial, sans-serif",
+			cardRoom: "10px 16px 6px",
+			boxRoom: "10px 16px 0"
+		};
+	}
+	var sendTiming$1 = {
+		caretMs: 80,
+		typeMs: 700,
+		typeTries: 3,
+		showMs: 4e3,
+		confirmMs: 2e4,
+		gapMs: 100,
+		clearMs: 1e3,
+		pollMs: 40
+	};
+	var sleep$1 = (win, ms) => new Promise((r) => win.setTimeout(r, ms));
+	async function until$1(win, test, ms) {
+		const t0 = win.performance.now();
+		for (;;) {
+			if (test()) return true;
+			if (win.performance.now() - t0 > ms) return false;
+			await sleep$1(win, sendTiming$1.pollMs);
+		}
+	}
+	function heard(doc, win, ms) {
+		return new Promise((resolve) => {
+			let done = false;
+			const end = () => {
+				if (done) return;
+				done = true;
+				doc.removeEventListener("selectionchange", on);
+				resolve();
+			};
+			const on = () => win.setTimeout(end, 0);
+			doc.addEventListener("selectionchange", on);
+			win.setTimeout(end, ms);
+		});
+	}
+	async function typeInto$1(doc, win, field, text, retry) {
+		field.focus();
+		const sel = win.getSelection();
+		if (sel && (retry || !(sel.anchorNode && field.contains(sel.anchorNode)))) {
+			const range = doc.createRange();
+			range.selectNodeContents(field.querySelector("p:last-of-type") ?? field);
+			range.collapse(false);
+			sel.removeAllRanges();
+			sel.addRange(range);
+		}
+		await heard(doc, win, sendTiming$1.caretMs);
+		if (!field.isConnected || doc.activeElement !== field || fieldText(field)) return false;
+		doc.execCommand("insertText", false, text);
+		return true;
+	}
+	var EMPTY = "{\"root\":{\"children\":[{\"children\":[],\"direction\":null,\"format\":\"\",\"indent\":0,\"type\":\"paragraph\",\"version\":1}],\"direction\":null,\"format\":\"\",\"indent\":0,\"type\":\"root\",\"version\":1}}";
+	function emptyField(field) {
+		const editor = field.__lexicalEditor;
+		if (!editor) return;
+		editor.setEditorState(editor.parseEditorState(EMPTY));
+	}
+	var ZERO_WIDTH = new RegExp(String.fromCharCode(8203), "g");
+	var plain = (s) => s.normalize("NFC").replace(ZERO_WIDTH, "").replace(/\s+/g, " ").trim();
+	var same$1 = (a, b) => plain(a) === plain(b);
+	async function sendBubbles$1(deps, bubbles, onStep) {
+		const caret = caretOutOf(deps.doc, () => chatParts$1(deps.doc, deps.win)?.field ?? null);
+		try {
+			return await sendLine$1(deps, bubbles, onStep, caret.out);
+		} finally {
+			caret.out();
+			caret.end();
+		}
+	}
+	async function sendLine$1(deps, bubbles, onStep, caretOut) {
+		const { doc, win } = deps;
+		const her = deps.her.toLowerCase();
+		const parts = () => chatParts$1(doc, win);
+		const first = parts();
+		if (!first || first.owner !== her) return {
+			ok: false,
+			sent: 0,
+			unsure: false,
+			why: "Instagram's chat is not ready. Open her chat and try again."
+		};
+		const of = bubbles.length;
+		const went = (n) => n ? `${n} of ${of} went out.` : "Nothing was sent.";
+		const here = (p) => !!p && p.id === first.id && p.owner === her && p.field === first.field;
+		const takeBack = async (text) => {
+			if (!first.field.isConnected) return true;
+			const now = fieldText(first.field);
+			if (!now) return true;
+			if (!same$1(now, text)) return false;
+			try {
+				emptyField(first.field);
+			} catch {}
+			return until$1(win, () => !first.field.isConnected || fieldText(first.field) === "", sendTiming$1.clearMs);
+		};
+		const stillThere = " The words are still in Instagram's field: delete them yourself.";
+		const mayHave = (i) => `Message ${i + 1} of ${of} may have gone out: Instagram did not confirm it. Check the chat before you send anything else.`;
+		for (let i = 0; i < of; i++) {
+			const text = bubbles[i].trim();
+			const stopped = (why, unsure = false) => ({
+				ok: false,
+				sent: i,
+				unsure,
+				why
+			});
+			const t = parts();
+			if (!here(t)) return stopped(`You left her chat. ${went(i)}`);
+			const own = `Instagram's message field has your own text in it. Send or clear it first. ${went(i)}`;
+			if (fieldText(t.field)) return stopped(own);
+			onStep({
+				n: i + 1,
+				of,
+				phase: "typing"
+			});
+			const shownBefore = ownBubbles$1(win, t.log, text, her);
+			const answeredBefore = deps.answered(first.id);
+			const startedAt = win.performance.now();
+			const before = controlsOf(t);
+			const quiet = () => {
+				const p = parts();
+				return deps.answered(first.id) === answeredBefore && !deps.askedSince(first.id, startedAt - 1).length && (!here(p) || ownBubbles$1(win, p.log, text, her) === shownBefore);
+			};
+			let taken = false;
+			let typed = false;
+			for (let tries = 0; tries < sendTiming$1.typeTries && !taken; tries++) {
+				if (tries && !quiet()) return stopped(mayHave(i), true);
+				const now = parts();
+				if (!here(now) || fieldText(now.field)) break;
+				if (await typeInto$1(doc, win, now.field, text, tries > 0)) typed = true;
+				taken = await until$1(win, () => {
+					const p = parts();
+					return here(p) && same$1(fieldText(p.field), text) && !!sendButton(p, before);
+				}, sendTiming$1.typeMs);
+			}
+			if (!taken) {
+				if (!quiet()) return stopped(mayHave(i), true);
+				const p = parts();
+				if (!typed && here(p) && fieldText(p.field)) return stopped(own);
+				const out = await takeBack(text);
+				return stopped(`Instagram did not take the text. ${went(i)}${out ? "" : stillThere}`);
+			}
+			const ready = parts();
+			const send = here(ready) ? sendButton(ready, before) : null;
+			if (!here(ready) || !same$1(fieldText(ready.field), text) || !send) {
+				const out = await takeBack(text);
+				return stopped(`Instagram's chat changed while the message was being typed. ${went(i)}${out ? "" : stillThere}`);
+			}
+			const pressedAt = win.performance.now();
+			send.click();
+			onStep({
+				n: i + 1,
+				of,
+				phase: "sending"
+			});
+			const answered = () => deps.answers(first.id).some((a) => a.askedAt >= pressedAt - 1 && same$1(a.text, text));
+			if (!await until$1(win, () => {
+				if (answered()) return true;
+				const p = parts();
+				return here(p) && (fieldText(p.field) === "" || ownBubbles$1(win, p.log, text, her) > shownBefore);
+			}, sendTiming$1.showMs)) {
+				const p = parts();
+				if (here(p) && same$1(fieldText(p.field), text) && !deps.askedSince(first.id, pressedAt - 1).some((a) => same$1(a.text, text))) {
+					const out = await takeBack(text);
+					return stopped(`Instagram did not send it. ${went(i)}${out ? "" : stillThere}`);
+				}
+				return stopped(mayHave(i), true);
+			}
+			caretOut();
+			if (!await until$1(win, answered, sendTiming$1.confirmMs)) return stopped(mayHave(i), true);
+			onStep({
+				n: i + 1,
+				of,
+				phase: "sent"
+			});
+			if (i < of - 1) await sleep$1(win, sendTiming$1.gapMs);
+		}
+		return { ok: true };
+	}
+	var LEVELS_KEY$1 = "ig.levels";
+	var STALE_KEY$1 = "ig.staleSets";
+	var behindTiming$1 = { maxMs: 45e3 };
+	var writtenAt = (m) => Date.parse(m.at ?? "");
+	function createChatUi(deps) {
+		const { host, win, dm, drafts } = deps;
+		const doc = win.document;
+		const key = (thread) => `t:${thread}`;
+		const whoOf = (g) => ({
+			ig_id: g.id,
+			ig_user: g.username
+		});
+		const openThread = () => threadFromPath(win.location.pathname);
+		let sending = null;
+		const stale = staleSets(host, STALE_KEY$1);
+		const seenSends = new Map();
+		const seenLast = new Map();
+		const behind = new Map();
+		const saved = new Map();
+		const starting = new Set();
+		const cardError = new Map();
+		const boxError = new Map();
+		const boxText = new Map();
+		let boxOf = openThread();
+		let followed = null;
+		const levels = () => {
+			const v = host.get(LEVELS_KEY$1, {});
+			return v && typeof v === "object" ? v : {};
+		};
+		const levelOf = (thread) => thread ? levels()[thread] ?? "normal" : "normal";
+		const openGirl = () => {
+			const open = openThread();
+			return open ? deps.girl(open) : null;
+		};
+		const unknownToRizzBot = (thread) => {
+			const a = drafts.get(key(thread));
+			return !!a && !a.girl;
+		};
+		const inchat = new InChat(doc, win, {
+			onSend: (setId, line) => void runSend(setId, line),
+			onSuggest: (level) => void runStart(level, null),
+			onAsk: (text, level) => void runStart(level, text),
+			onConnect: () => deps.showConnect(),
+			onImport: () => {
+				const open = openThread();
+				const girl = open ? deps.girl(open) : null;
+				if (!open || !girl) return;
+				if (girl.synced && unknownToRizzBot(open)) win.location.assign(`/${encodeURIComponent(girl.username)}/`);
+				else deps.firstSync(open);
+			},
+			onLevel: (level) => {
+				const open = openThread();
+				if (!open) return;
+				const all = { ...levels() };
+				if (level === "normal") delete all[open];
+				else all[open] = level;
+				host.set(LEVELS_KEY$1, all);
+			},
+			onChat: () => chatChanged(),
+			onOpen: () => {
+				const open = openThread();
+				const girl = open ? deps.girl(open) : null;
+				const slug = open ? drafts.get(key(open))?.girl?.slug ?? girl?.slug : null;
+				if (slug) host.openTab(girlUrl$1(createApi(host).origin, slug));
+			}
+		}, levelOf(boxOf), chatPage$1(doc, win, () => openGirl()?.username ?? null, () => {
+			const open = openThread();
+			const th = open ? dm.thread(open) : null;
+			return th ? messagesOf(th).flatMap((m) => m.text ? [{
+				from: m.from,
+				text: m.text
+			}] : []) : [];
+		}));
+		function offerFor(open, girl) {
+			if (!open || !girl) return { kind: "hidden" };
+			if (!createApi(host).connected()) return { kind: "connect" };
+			if (!girl.synced) {
+				if (deps.firstSyncing(open)) return {
+					kind: "importing",
+					name: girl.name,
+					say: `Syncing your chat with ${girl.name}`
+				};
+				return {
+					kind: "import",
+					name: girl.name,
+					say: `Your chat with ${girl.name} is not in RizzBot yet`,
+					press: "Sync chat"
+				};
+			}
+			if (unknownToRizzBot(open)) return {
+				kind: "import",
+				name: girl.name,
+				say: `@${girl.username} is not in RizzBot`,
+				press: "Open her profile"
+			};
+			return { kind: "in" };
+		}
+		function draw() {
+			const open = openThread();
+			const girl = open ? deps.girl(open) : null;
+			const k = open ? key(open) : null;
+			if (k && open && girl?.synced && createApi(host).connected() && !unknownToRizzBot(open)) drafts.refresh(k, whoOf(girl));
+			const o = offerFor(open, girl);
+			const answer = k && girl ? drafts.get(k) : void 0;
+			const asked = answer ? drafts.askedAt(answer) : null;
+			if (open && k && girl) {
+				const sends = dm.sentCount(open);
+				const seen = seenSends.get(open);
+				seenSends.set(open, sends);
+				const out = seen !== void 0 && sends > seen ? dm.sendsSince(open, seen).map((s) => s.id) : [];
+				const th = dm.thread(open);
+				if (th?.detailAt) {
+					const all = messagesOf(th);
+					const newest = all[all.length - 1];
+					const was = seenLast.get(open);
+					seenLast.set(open, newest ? writtenAt(newest) : null);
+					if (was !== void 0) {
+						for (const m of all) if (m.from === "him" && (was === null || writtenAt(m) > was) && !out.includes(m.id) && !behind.get(open)?.ids.includes(m.id)) out.push(m.id);
+					}
+				}
+				const has = saved.get(open);
+				const fresh = out.filter((id) => !has?.has(id));
+				if (fresh.length) {
+					const was = behind.get(open);
+					const ids = [...was && was.synced === null ? was.ids : [], ...fresh];
+					behind.set(open, {
+						since: Date.now(),
+						had: answer,
+						ids: [...new Set(ids)],
+						synced: null
+					});
+					if (answer?.drafts) stale.add(open, answer.drafts.id);
+					deps.syncNow(open);
+				} else if (out.length && answer && !behind.has(open)) {
+					const at = Math.max(...out.map((id) => has.get(id)));
+					const landed = drafts.landedAt(answer);
+					if (landed === null || landed < at) {
+						behind.set(open, {
+							since: Date.now(),
+							had: answer,
+							ids: out,
+							synced: at
+						});
+						if (answer.drafts) stale.add(open, answer.drafts.id);
+						drafts.refresh(k, whoOf(girl), true);
+					}
+				}
+				const b = behind.get(open);
+				if (b) {
+					if (b.synced !== null && !!answer && answer !== b.had && asked !== null && asked > b.synced || Date.now() - b.since > behindTiming$1.maxMs) behind.delete(open);
+				}
+				const slug = answer?.girl?.slug ?? girl.slug;
+				if (slug && o.kind === "in" && followed !== open && deps.settled(open) && followChat(host, girlUrl$1(createApi(host).origin, slug)) !== "off") followed = open;
+			}
+			const mine = sending && sending.thread === open ? sending : null;
+			const note = open ? cardError.get(open) : void 0;
+			const th = open ? dm.thread(open) : null;
+			inchat.render(inChatView({
+				offer: o,
+				answer,
+				drafting: !!k && o.kind === "in" && (drafts.drafting(k) || starting.has(open)),
+				sending: mine ? {
+					line: mine.line,
+					done: mine.done,
+					of: mine.of
+				} : null,
+				shown: mine ? mine.set : null,
+				staleSet: open ? stale.of(open) : null,
+				behind: !!open && behind.has(open)
+			}), {
+				card: note && note.set === answer?.drafts?.id ? note.text : null,
+				box: open ? boxError.get(open) ?? null : null
+			}, open, th?.detailAt ? th.nodes.size > 0 : null);
+		}
+		const refresh = () => {
+			draw();
+			deps.redraw();
+		};
+		async function settle(thread) {
+			const until = Date.now() + 8e3;
+			while (Date.now() < until && !deps.settled(thread)) {
+				deps.syncNow(thread);
+				await new Promise((r) => win.setTimeout(r, 150));
+			}
+		}
+		async function runStart(level, text) {
+			const open = openThread();
+			const girl = open ? deps.girl(open) : null;
+			if (!open || !girl || starting.has(open)) return;
+			const who = whoOf(girl);
+			const k = key(open);
+			boxError.delete(open);
+			cardError.delete(open);
+			starting.add(open);
+			refresh();
+			try {
+				await settle(open);
+				const api = createApi(host);
+				const r = text ? await askRizzBot(api, who, text, level, drafts.get(k)?.drafts?.id ?? null) : await pressSuggest(api, who, level);
+				if (r.started) {
+					if (text && openThread() === open) inchat.clearBox();
+					boxText.delete(open);
+					drafts.expect(k, who);
+				} else boxError.set(open, r.why === "busy" ? "RizzBot is already working on her. Wait for it to finish." : "RizzBot did not start. Try again.");
+			} catch (e) {
+				boxError.set(open, e instanceof Error ? e.message : "RizzBot could not be reached. Try again.");
+			} finally {
+				starting.delete(open);
+				refresh();
+			}
+		}
+		async function runSend(setId, line) {
+			const open = openThread();
+			const who = open ? deps.girl(open) : null;
+			const k = open ? key(open) : "";
+			const answer = open ? drafts.get(k) : void 0;
+			if (!open || !who || !answer?.girl || !answer.drafts || answer.drafts.id !== setId) return;
+			if (stale.of(open) === setId) return;
+			if (sending) {
+				if (sending.thread !== open) {
+					cardError.set(open, {
+						set: setId,
+						text: "A line is still going out in another chat. Wait for it to finish."
+					});
+					refresh();
+				}
+				return;
+			}
+			const set = answer.drafts;
+			const girl = answer.girl;
+			const bubbles = bubblesOf(line.text);
+			if (!bubbles.length) return;
+			cardError.delete(open);
+			boxError.delete(open);
+			const going = {
+				thread: open,
+				set,
+				line: line.index,
+				done: 0,
+				of: bubbles.length
+			};
+			sending = going;
+			const prev = stale.of(open);
+			let r;
+			try {
+				refresh();
+				r = await sendBubbles$1({
+					doc,
+					win,
+					her: who.username,
+					answered: (id) => dm.sentCount(id),
+					answers: (id) => dm.sendsSince(id, 0),
+					askedSince: (id, from) => dm.askedSince(id, from)
+				}, bubbles, (step) => {
+					if (step.phase === "sending" && step.n === 1) stale.add(open, set.id);
+					going.done = step.phase === "sent" ? step.n : step.n - 1;
+					refresh();
+				});
+			} catch {
+				r = {
+					ok: false,
+					sent: going.done,
+					unsure: true,
+					why: "Something went wrong while sending. Check the chat before you send anything else."
+				};
+			} finally {
+				sending = null;
+			}
+			if (r.ok) {
+				stale.add(open, set.id);
+				refresh();
+				try {
+					await sendDraft(createApi(host), girl.slug, set, line, "instagram");
+				} catch {}
+				deps.syncNow(open);
+				drafts.refresh(k, whoOf(who), true);
+				return;
+			}
+			if (r.sent > 0 || r.unsure) {
+				stale.add(open, set.id);
+				boxError.set(open, r.why);
+				deps.syncNow(open);
+			} else {
+				if (stale.of(open) === set.id && !behind.has(open)) stale.put(open, prev);
+				cardError.set(open, {
+					set: set.id,
+					text: r.why
+				});
+			}
+			refresh();
+		}
+		let seenHref = win.location.href;
+		function chatChanged() {
+			if (win.location.href === seenHref) return;
+			seenHref = win.location.href;
+			followed = null;
+			const now = openThread();
+			if (boxOf) {
+				const kept = inchat.boxText();
+				if (kept.trim()) boxText.set(boxOf, kept);
+				else boxText.delete(boxOf);
+				boxError.delete(boxOf);
+			}
+			inchat.setBox(now ? boxText.get(now) ?? "" : "");
+			inchat.setLevel(levelOf(now));
+			boxOf = now;
+			refresh();
+		}
+		return {
+			draw,
+			chatChanged,
+			watch: () => inchat.watch(),
+			synced: (thread, ids) => {
+				const now = drafts.moment();
+				const has = saved.get(thread) ?? new Map();
+				for (const id of ids) if (!has.has(id)) has.set(id, now);
+				saved.set(thread, has);
+				const b = behind.get(thread);
+				if (b && b.synced === null && b.ids.every((id) => ids.includes(id))) {
+					b.synced = now;
+					const g = deps.girl(thread);
+					if (g) drafts.refresh(key(thread), whoOf(g), true);
+				}
+			},
+			key
+		};
+	}
 	var ENDS = 10;
 	var ENDS_SEP = "␞";
 	var liveTiming = { settleMs: 1200 };
@@ -3476,15 +5649,15 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			return this.base === null ? "unknown" : "same";
 		}
 	};
-	function newSince(th, last) {
+	function newSince(th, last, lastAt = null) {
 		if (!th?.detailAt || !last) return null;
 		const messages = messagesOf(th);
 		if (!messages.length) return null;
 		const at = messages.findIndex((m) => m.id === last);
-		const fresh = at < 0 ? messages : messages.slice(at + 1);
+		const fresh = at >= 0 ? messages.slice(at + 1) : lastAt !== null ? messages.filter((m) => m.at !== null && Date.parse(m.at) > lastAt) : messages;
 		return {
 			n: fresh.length,
-			more: at < 0 || th.gap && fresh.length > 0,
+			more: at < 0 && fresh.length === messages.length || th.gap && fresh.length > 0,
 			hers: fresh.some((m) => m.from === "her")
 		};
 	}
@@ -3500,6 +5673,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 	var syncedKey = (threadId) => `ig.chatSynced.${threadId}`;
 	var whoKey = (threadId) => `ig.chatWho.${threadId}`;
 	var lastKey = (threadId) => `ig.chatLast.${threadId}`;
+	var lastAtKey = (threadId) => `ig.chatLastAt.${threadId}`;
 	var addedKey = (origin, handle) => `ig.inRizzBot.${origin}.${handle.toLowerCase()}`;
 	var chatOfKey = (herId) => `ig.chatOf.${herId}`;
 	var SYNC_ON_LOAD = "ig.syncOnLoad";
@@ -3511,7 +5685,10 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		watchMs: 1500,
 		noteMs: 5e3,
 		settleMs: 500,
-		settleMaxMs: 2500
+		settleMaxMs: 2500,
+		autoMs: 1200,
+		autoRetryMs: 3e4,
+		lockMs: 250
 	};
 	var APP_NAMES = {
 		hinge: "Hinge",
@@ -3577,10 +5754,37 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		let refreshTimer = null;
 		const dm = new DmCapture();
 		const owners = new MediaOwners();
+		let ui = null;
 		const { pageFetch } = installHooks$1(win, (_url, json) => {
 			if (owners.note(json) && !held && storyFromPath(win.location.pathname)) scheduleRefresh();
-			if (dm.ingest(json, threadFromPath(win.location.pathname))) noteChats();
+			if (dm.ingest(json)) {
+				noteChats();
+				scheduleAuto();
+				scheduleRefresh();
+			}
 			if (capture.ingest(json) && !held) scheduleRefresh();
+		}, {
+			onSent: (m) => {
+				dm.noteSent({
+					thread: m.thread,
+					on: threadFromPath(m.path),
+					text: m.text,
+					id: m.id,
+					askedAt: m.askedAt
+				});
+				scheduleRefresh();
+			},
+			onAsked: (m) => dm.noteAsked({
+				thread: m.thread,
+				on: threadFromPath(m.path),
+				text: m.text,
+				askedAt: m.askedAt
+			}),
+			onLive: (record) => {
+				if (!dm.live(record)) return;
+				scheduleAuto();
+				scheduleRefresh();
+			}
 		});
 		function noteChats() {
 			const th = dm.thread(threadFromPath(win.location.pathname));
@@ -3730,11 +5934,326 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			};
 		}
 		function behind(threadId) {
-			const last = host.get(lastKey(threadId), null);
-			return behindOf(newSince(dm.thread(threadId), typeof last === "string" ? last : null), live.state(threadId));
+			const last = lastOf(threadId);
+			return behindOf(newSince(dm.thread(threadId), last.id, last.at), live.state(threadFromPath(win.location.pathname) ?? threadId));
 		}
-		function chatPill(threadId) {
+		function lastOf(threadId) {
+			const last = host.get(lastKey(threadId), null);
+			const id = typeof last === "string" ? last : null;
+			const at = host.get(lastAtKey(threadId), null);
+			return {
+				id,
+				at: id && at?.id === id && typeof at.at === "number" ? at.at : null
+			};
+		}
+		function noteLast(threadId, id, at) {
+			const was = lastOf(threadId);
+			if (was.id !== id && was.at !== null && at !== null && at < was.at) return;
+			host.set(lastKey(threadId), id);
+			if (at === null) host.del(lastAtKey(threadId));
+			else host.set(lastAtKey(threadId), {
+				id,
+				at
+			});
+		}
+		function girlOf(threadId) {
+			const id = keyOf(threadId);
+			const th = dm.thread(id);
+			const who = host.get(whoKey(id), null);
+			if (who && typeof who.id === "string" && typeof who.username === "string") {
+				const read = drafts.get(`t:${id}`)?.girl;
+				const known = knownGirl(who.username);
+				const username = th?.her && !th.group && th.her.id === who.id ? th.her.username : who.username;
+				return {
+					id: who.id,
+					username,
+					slug: who.slug ?? read?.slug ?? known?.slug ?? null,
+					name: read?.name ?? known?.name ?? `@${username}`,
+					synced: typeof host.get(syncedKey(id), null) === "number"
+				};
+			}
+			if (!th?.her || th.group) return null;
+			const girl = knownGirl(th.her.username);
+			if (!girl || girl.unfinished) return null;
+			return {
+				id: th.her.id,
+				username: th.her.username,
+				slug: girl.slug,
+				name: girl.name,
+				synced: false
+			};
+		}
+		const heldKey = (id) => `ig.chatHeld.${id}`;
+		const parkedOf = (id) => {
+			const v = host.get(heldKey(id), null);
+			if (!v || typeof v !== "object" || !v.state || typeof v.state.kind !== "string") return null;
+			return v.state.kind === "update" && v.version !== host.version ? null : v;
+		};
+		const lockKey = (id) => `ig.chatLock.${id}`;
+		const LOCK_MS = 9e4;
+		const TAB = Math.random().toString(36).slice(2);
+		const lockOf = (id) => host.get(lockKey(id), null);
+		const heldElsewhere = (id) => {
+			const lock = lockOf(id);
+			return !!lock && lock.tab !== TAB && typeof lock.at === "number" && Date.now() - lock.at < LOCK_MS;
+		};
+		const myLocks = new Set();
+		const takeLock = (id) => {
+			host.set(lockKey(id), {
+				at: Date.now(),
+				tab: TAB
+			});
+			myLocks.add(id);
+		};
+		const dropLock = (id) => {
+			myLocks.delete(id);
+			if (lockOf(id)?.tab === TAB) host.del(lockKey(id));
+		};
+		win.addEventListener("pagehide", () => {
+			for (const id of [...myLocks]) dropLock(id);
+		});
+		const autoBusy = new Set();
+		let autoTimer = null;
+		let autoAt = 0;
+		let autoRunning = false;
+		let autoAgain = false;
+		let cardSync = null;
+		let cardRunning = null;
+		const keyOf = (id) => dm.thread(id)?.key ?? id;
+		const newestOf = (th) => {
+			const all = th ? messagesOf(th) : [];
+			return all[all.length - 1]?.id ?? null;
+		};
+		const newsOf = (th) => {
+			if (!th) return null;
+			const last = lastOf(th.key);
+			return newSince(th, last.id, last.at);
+		};
+		const timeOf = (iso) => {
+			const t = iso ? Date.parse(iso) : NaN;
+			return Number.isNaN(t) ? null : t;
+		};
+		const screenSynced = (id) => {
+			for (const a of dm.thread(id)?.aliases ?? [id]) live.synced(a);
+		};
+		const loadPending = () => {
+			const v = host.get(SYNC_ON_LOAD, null);
+			return !!v && typeof v.at === "number" && Date.now() - v.at < 6e4;
+		};
+		function autoDueFor(th, self = false) {
+			if (th.group || !th.her || th.gap || !th.detailAt || !self && autoBusy.has(th.key) || cardSync === th.key || loadPending()) return false;
+			const who = host.get(whoKey(th.key), null);
+			if (typeof host.get(syncedKey(th.key), null) !== "number" || !who) return false;
+			if (who.id !== th.her.id) return false;
+			const news = newsOf(th);
+			if (!news || news.n === 0) return false;
+			const p = parkedOf(th.key);
+			if (p && p.newest === newestOf(th)) return p.retryAt > 0 && Date.now() >= p.retryAt;
+			return true;
+		}
+		const autoDue = () => createApi(host).connected() ? dm.all().filter((th) => autoDueFor(th)) : [];
+		function scheduleAuto(delay = timing$1.autoMs) {
+			const at = Date.now() + delay;
+			if (autoTimer !== null) {
+				if (at >= autoAt) return;
+				win.clearTimeout(autoTimer);
+			}
+			autoAt = at;
+			autoTimer = win.setTimeout(() => {
+				autoTimer = null;
+				runAuto();
+			}, delay);
+		}
+		async function runAuto() {
+			if (autoRunning) {
+				autoAgain = true;
+				return;
+			}
+			autoRunning = true;
+			try {
+				do {
+					autoAgain = false;
+					for (const th of autoDue()) {
+						if (!autoDueFor(th)) continue;
+						try {
+							await autoSync(th.key);
+						} catch {}
+					}
+				} while (autoAgain);
+			} finally {
+				autoRunning = false;
+			}
+			if (autoDue().length) scheduleAuto();
+			armRetry();
+		}
+		let retryTimer = null;
+		function armRetry() {
+			const now = Date.now();
+			let at = Infinity;
+			for (const th of dm.all()) {
+				const p = parkedOf(th.key);
+				if (p && p.retryAt > now) at = Math.min(at, p.retryAt);
+			}
+			if (retryTimer !== null) win.clearTimeout(retryTimer);
+			retryTimer = null;
+			if (at === Infinity) return;
+			retryTimer = win.setTimeout(() => {
+				retryTimer = null;
+				scheduleAuto(0);
+			}, at - now + 50);
+		}
+		const idsIn = (chat) => chat.messages.map((m) => m.id);
+		function noteSaved(urlId, chat, answer) {
+			host.set(syncedKey(urlId), Date.now());
+			const newest = chat.messages[chat.messages.length - 1];
+			if (newest) noteLast(urlId, newest.id, timeOf(newest.at));
+			else {
+				host.del(lastKey(urlId));
+				host.del(lastAtKey(urlId));
+			}
+			host.set(whoKey(urlId), {
+				id: chat.her.id,
+				username: chat.her.username,
+				slug: answer.slug
+			});
+			const asked = {
+				ig_id: chat.her.id,
+				ig_user: chat.her.username
+			};
+			if (answer.added > 0) drafts.forget(`t:${urlId}`, asked);
+			if (answer.drafting) drafts.expect(`t:${urlId}`, asked);
+			else drafts.refresh(`t:${urlId}`, asked, true);
+			host.del(heldKey(urlId));
+			ui?.synced(urlId, idsIn(chat));
+		}
+		function park(urlId, state, newest, retry = false) {
+			const was = parkedOf(urlId);
+			const tries = retry ? was && was.newest === newest && was.retryAt > 0 ? was.tries + 1 : 0 : 0;
+			const wait = Math.min(timing$1.autoRetryMs * 2 ** tries, 6e5);
+			host.set(heldKey(urlId), {
+				state,
+				newest,
+				retryAt: retry ? Date.now() + wait : 0,
+				tries,
+				version: host.version
+			});
+			if (retry) armRetry();
+		}
+		const notHers = (e) => e instanceof ApiError && e.status === 404 && e.body?.needs_profile === true;
+		function untie(urlId) {
+			for (const k of [
+				whoKey(urlId),
+				syncedKey(urlId),
+				lastKey(urlId),
+				lastAtKey(urlId),
+				heldKey(urlId)
+			]) host.del(k);
+			return "gone";
+		}
+		const waitingOf = (a) => a.kind === "pending" || a.kind === "slot_taken" ? {
+			kind: "review",
+			slug: a.slug
+		} : a.kind === "update_connect" ? { kind: "update" } : null;
+		async function autoSync(urlId, pressed = false) {
+			if (autoBusy.has(urlId) || cardRunning === urlId || heldElsewhere(urlId)) return "busy";
+			autoBusy.add(urlId);
+			const api = createApi(host);
+			let newest = null;
+			const parked = (state, retry = false) => {
+				park(urlId, state, newest, retry);
+				return state.kind === "stuck" ? "stuck" : "waiting";
+			};
+			const down = (e) => e instanceof ApiError && (e.status === 0 || e.status >= 500 || e.status === 429 || e.status === 409 && !answerOf(e.status, e.body) && e.body?.gap !== true);
+			try {
+				takeLock(urlId);
+				refresh();
+				await sleep(timing$1.lockMs * (1 + Math.random()));
+				const th = dm.thread(urlId);
+				if (lockOf(urlId)?.tab !== TAB || !pressed && !(th && autoDueFor(th, true))) return "busy";
+				newest = newestOf(th);
+				let copy = null;
+				let read;
+				try {
+					read = await collectFromPage({
+						thread: () => dm.thread(urlId),
+						scrollUp: () => false,
+						sleep,
+						progress: () => {},
+						markFor: async (her) => {
+							const q = `ig_id=${encodeURIComponent(her.id)}&username=${encodeURIComponent(her.username)}`;
+							copy = (await api.call("GET", `/api/girls/instagram-chat?${q}`, void 0, 2e4)).mark ?? null;
+							return copy;
+						}
+					});
+				} catch (e) {
+					if (notHers(e)) return untie(urlId);
+					return parked({ kind: "stuck" }, down(e));
+				}
+				const mark = copy;
+				if (!mark || !read.reached) return parked({ kind: "stuck" });
+				const { truncated: _t, capped: _c, reached: _r, ...chat } = read;
+				const top = chat.messages[chat.messages.length - 1];
+				newest = top?.id ?? newest;
+				const markAt = timeOf(mark.at);
+				const topAt = timeOf(top?.at);
+				if (mark.ig_id && markAt !== null && topAt !== null && markAt >= topAt && !chat.messages.some((m) => m.id === mark.ig_id)) {
+					noteLast(urlId, mark.ig_id, markAt);
+					host.del(heldKey(urlId));
+					if (newestOf(dm.thread(urlId)) === newest) screenSynced(urlId);
+					return "saved";
+				}
+				let answer;
+				try {
+					answer = answerOf(200, await api.call("POST", "/api/girls/instagram-chat", { chat: {
+						...chat,
+						full: false
+					} }, 6e4));
+				} catch (e) {
+					const refused = e instanceof ApiError ? answerOf(e.status, e.body) : null;
+					const waits = refused ? waitingOf(refused) : null;
+					if (waits) return parked(waits);
+					if (notHers(e)) return untie(urlId);
+					return parked({ kind: "stuck" }, down(e));
+				}
+				if (!answer) return parked({ kind: "stuck" });
+				const waits = waitingOf(answer);
+				if (waits) return parked(waits);
+				if (answer.kind !== "saved") return parked({ kind: "stuck" });
+				noteSaved(urlId, chat, answer);
+				if (newestOf(dm.thread(urlId)) === newest) screenSynced(urlId);
+				return "saved";
+			} finally {
+				autoBusy.delete(urlId);
+				dropLock(urlId);
+				refresh();
+			}
+		}
+		const reviewAsked = new Map();
+		async function reviewLanded() {
+			const urlId = threadFromPath(win.location.pathname);
+			const id = urlId ? keyOf(urlId) : null;
+			const p = id ? parkedOf(id) : null;
+			const who = id ? host.get(whoKey(id), null) : null;
+			if (!id || !p || p.state.kind !== "review" || !p.newest || !who || Date.now() - (reviewAsked.get(id) ?? 0) < 5e3) return;
+			reviewAsked.set(id, Date.now());
+			try {
+				const q = `ig_id=${encodeURIComponent(who.id)}&username=${encodeURIComponent(who.username)}`;
+				const r = await createApi(host).call("GET", `/api/girls/instagram-chat?${q}`, void 0, 2e4);
+				if (r.mark?.ig_id !== p.newest) return;
+				host.set(syncedKey(id), Date.now());
+				noteLast(id, p.newest, timeOf(r.mark?.at));
+				host.del(heldKey(id));
+				if (newestOf(dm.thread(id)) === p.newest) screenSynced(id);
+				drafts.refresh(`t:${id}`, {
+					ig_id: who.id,
+					ig_user: who.username
+				}, true);
+				refresh();
+			} catch {}
+		}
+		function chatPill(urlId) {
 			const origin = createApi(host).origin;
+			const threadId = keyOf(urlId);
 			const key = `t:${threadId}`;
 			const sync = () => syncFromPage(threadId);
 			const who = host.get(whoKey(threadId), null);
@@ -3743,23 +6262,8 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				menuOpen = null;
 				return p;
 			};
-			if (who) {
-				const asked = {
-					ig_id: who.id,
-					ig_user: who.username
-				};
-				if ((b.kind === "new" && b.hers || drafts.expected(key)) && !dropdown.isOpen()) drafts.refresh(key, asked);
-				else {
-					const pill = draftsPill(key, asked, {
-						label: b.kind === "new" ? "Sync new messages" : "Sync newest",
-						onClick: sync,
-						alert: b.kind === "new"
-					});
-					if (pill) return plain(pill);
-				}
-			}
 			const slug = who?.slug ?? drafts.get(key)?.girl?.slug ?? null;
-			const page = slug ? `${origin}/chats/${encodeURIComponent(slug)}` : null;
+			const page = slug ? girlUrl$1(origin, slug) : null;
 			const open = page ? { onClick: () => host.openTab(page) } : {};
 			const note = notes.get(threadId);
 			if (note && Date.now() < note.until && b.kind !== "new") return plain({
@@ -3770,17 +6274,30 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				...page ? { title: "Press to open her in RizzBot" } : {},
 				...open
 			});
-			if (who && b.kind !== "new" && drafts.drafting(key)) return plain({
-				kind: "pill",
-				label: "Drafting replies",
-				busy: true,
-				title: "RizzBot is drafting for her. Her drafts show here when they are ready. Press to open her in RizzBot.",
-				...open
-			});
 			if (typeof host.get(syncedKey(threadId), null) !== "number") return plain({
 				kind: "pill",
 				label: "Sync chat to RizzBot",
 				onClick: sync
+			});
+			const th = dm.thread(threadId);
+			const due = !!who && !!th && autoDueFor(th);
+			if (due) scheduleAuto();
+			const badge = autoBadge({
+				auto: parkedOf(threadId)?.state ?? null,
+				syncing: !!who && (autoBusy.has(threadId) || due),
+				behind: b
+			});
+			if (badge.act === "review") return plain({
+				kind: "pill",
+				label: badge.label,
+				title: badge.title,
+				...slug ? { onClick: () => host.openTab(girlUrl$1(origin, slug, true)) } : {}
+			});
+			if (badge.act === "none") return plain({
+				kind: "pill",
+				label: badge.label,
+				title: badge.title,
+				...badge.busy ? { busy: true } : {}
 			});
 			const menu = {
 				open: menuOpen === threadId,
@@ -3805,30 +6322,20 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 					refresh();
 				}
 			};
-			if (b.kind === "new") return {
-				kind: "pill",
-				label: syncLabel(b),
-				title: "The chat changed since the last sync. Press to sync it.",
-				drop: menu
-			};
-			if (b.kind === "same") return {
-				kind: "pill",
-				ok: true,
-				label: "Synced",
-				title: "Nothing new since the last sync. Press to sync again.",
-				drop: menu
-			};
 			return {
 				kind: "pill",
-				label: syncLabel(b),
-				title: "Press to sync the newest messages.",
+				label: badge.label,
+				title: badge.title,
+				...badge.ok ? { ok: true } : {},
 				drop: menu
 			};
 		}
 		function watchChat() {
 			if (win.document.visibilityState === "hidden") return;
 			const threadId = threadFromPath(win.location.pathname);
-			if (!threadId || held) return;
+			if (!threadId) return;
+			if (girlOf(threadId)) ui?.draw();
+			if (held) return;
 			const th = dm.thread(threadId);
 			if ((th?.detailAt ? live.tick(threadId, String(th.detailAt), th.pages, readingNow()) : false) || dm.version !== drawnVersion) {
 				drawnVersion = dm.version;
@@ -4046,6 +6553,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			});
 		}
 		function refresh() {
+			ui?.draw();
 			if (held) return;
 			panel.render(idle());
 		}
@@ -4073,7 +6581,10 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		const release = () => {
 			held = false;
 			menuOpen = null;
+			cardSync = null;
+			cardRunning = null;
 			refresh();
+			scheduleAuto();
 		};
 		function ask(username) {
 			const snap = capture.snapshot(username);
@@ -4366,12 +6877,22 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			});
 			win.location.assign(`/direct/t/${key}/`);
 		}
-		function syncFromPage(urlId, full = false, fromLoad = false) {
-			held = true;
+		function syncFromPage(addressId, full = false, fromLoad = false, long = false) {
+			const urlId = keyOf(addressId);
 			menuOpen = null;
 			notes.delete(urlId);
 			const th = dm.thread(urlId);
-			const here = threadFromPath(win.location.pathname) === urlId;
+			const onScreen = threadFromPath(win.location.pathname);
+			const here = !!onScreen && keyOf(onScreen) === urlId;
+			if (!!host.get(whoKey(urlId), null) && typeof host.get(syncedKey(urlId), null) === "number" && !full && !fromLoad && !long && here && !!th && !th.gap && ((newsOf(th)?.n ?? 0) > 0 || live.state(urlId) !== "changed")) {
+				autoSync(urlId, true).then((did) => {
+					const now = threadFromPath(win.location.pathname);
+					if (did === "stuck" && !held && !!now && keyOf(now) === urlId) syncFromPage(urlId, false, false, true);
+				});
+				return;
+			}
+			held = true;
+			cardSync = urlId;
 			if (!fromLoad && (!here || !th || th.gap || Date.now() - th.detailAt > FRESH_MS || live.state(urlId) === "changed")) {
 				host.set(SYNC_ON_LOAD, {
 					key: urlId,
@@ -4392,10 +6913,12 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				else win.location.assign(`/direct/t/${urlId}/`);
 				return;
 			}
-			syncChat(urlId, void 0, full);
+			syncChat(urlId, full);
 		}
 		async function syncWhenLoaded(urlId, full, expect) {
 			held = true;
+			cardSync = urlId;
+			cardRunning = urlId;
 			panel.show({
 				kind: "card",
 				title: "Syncing your chat",
@@ -4408,7 +6931,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			});
 			const end = Date.now() + CHAT_LOAD_MS;
 			for (let tick = 0; Date.now() < end; tick++) {
-				if (tick % 8 === 0 && dm.ingestDocument(win.document, urlId)) noteChats();
+				if (tick % 8 === 0 && dm.ingestDocument(win.document)) noteChats();
 				const th = dm.thread(urlId);
 				if (th?.detailAt) {
 					if (expect !== urlId && !th.aliases.has(expect)) return release();
@@ -4416,6 +6939,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				}
 				await sleep(250);
 			}
+			cardRunning = null;
 			panel.show({
 				kind: "card",
 				icon: "error",
@@ -4433,12 +6957,16 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		}
 		async function readAndSend(urlId, o) {
 			const api = createApi(host);
-			const ctx = o.ctx ?? { handle: "" };
+			const ctx = o.ctx ?? {
+				handle: "",
+				newest: null
+			};
 			let partial = false;
 			let copy = null;
 			o.show("Reading your messages", .05);
 			const startReading = await settledReading();
 			const pagesBefore = dm.thread(urlId)?.pages ?? 0;
+			const newestBefore = newestOf(dm.thread(urlId));
 			let rounds = 0;
 			let scrolled = null;
 			let left = false;
@@ -4495,6 +7023,8 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			});
 			if (!decision.send) throw new ReadCutShort(o.full, capped);
 			partial = !decision.full;
+			const newest = chat.messages[chat.messages.length - 1]?.id ?? null;
+			ctx.newest = newest;
 			o.show("Sending your chat", .92, true);
 			const body = await api.call("POST", "/api/girls/instagram-chat", { chat: {
 				...chat,
@@ -4502,36 +7032,19 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			} }, 6e4);
 			const answer = answerOf(200, body);
 			if (!answer) throw new ApiError("RizzBot answered something unexpected. Try again in a minute.", 200, body);
-			if (answer.kind === "saved") {
-				host.set(syncedKey(urlId), Date.now());
-				const newest = chat.messages[chat.messages.length - 1]?.id;
-				if (newest) host.set(lastKey(urlId), newest);
-				else host.del(lastKey(urlId));
-				host.set(whoKey(urlId), {
-					id: chat.her.id,
-					username: chat.her.username,
-					slug: answer.slug
-				});
-				const asked = {
-					ig_id: chat.her.id,
-					ig_user: chat.her.username
-				};
-				if (answer.added > 0) drafts.forget(`t:${urlId}`, asked);
-				if (answer.drafting) drafts.expect(`t:${urlId}`, asked);
-				else drafts.refresh(`t:${urlId}`, asked, true);
-			}
+			if (answer.kind === "saved") noteSaved(urlId, chat, answer);
 			let moved = false;
 			if (startReading) {
 				await sleep(150);
-				moved = movedDuring(startReading, readingNow(true), (dm.thread(urlId)?.pages ?? 0) > pagesBefore);
+				moved = !(newest !== newestBefore && newestOf(dm.thread(urlId)) === newest) && movedDuring(startReading, readingNow(true), (dm.thread(urlId)?.pages ?? 0) > pagesBefore);
 			}
 			return {
 				answer,
 				partial,
-				scanned: chat.messages.length,
 				truncated,
 				capped,
-				moved
+				moved,
+				newest
 			};
 		}
 		function showAnswer(a, urlId, read) {
@@ -4551,10 +7064,16 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				onClose: release
 			});
 		}
-		async function syncChat(urlId, knownHandle, full = false) {
+		async function syncChat(urlId, full = false) {
 			held = true;
-			const ctx = { handle: knownHandle ?? "" };
+			cardRunning = urlId;
+			refresh();
+			const ctx = {
+				handle: "",
+				newest: null
+			};
 			let stop = false;
+			let locked = false;
 			let last = [
 				"Reading your messages",
 				.05,
@@ -4566,6 +7085,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 					value,
 					sending
 				];
+				if (locked && lockOf(urlId)?.tab === TAB) takeLock(urlId);
 				panel.show({
 					kind: "card",
 					title: "Syncing your chat",
@@ -4588,15 +7108,24 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				});
 			};
 			try {
-				const { answer, partial, truncated, capped, moved } = await readAndSend(urlId, {
+				if (autoBusy.has(urlId) || heldElsewhere(urlId)) show("Waiting for another sync of this chat", .03);
+				while (autoBusy.has(urlId) || heldElsewhere(urlId)) {
+					if (stop) throw new SyncStopped();
+					await sleep(250);
+				}
+				takeLock(urlId);
+				locked = true;
+				const { answer, partial, truncated, capped, moved, newest } = await readAndSend(urlId, {
 					full,
 					show,
 					ctx,
 					stopped: () => stop
 				});
+				const waits = waitingOf(answer);
+				if (waits) park(urlId, waits, newest);
 				if (answer.kind === "saved" && !truncated && !capped) {
 					if (moved) live.flag(urlId, String(dm.thread(urlId)?.detailAt ?? ""));
-					else live.synced(urlId);
+					else screenSynced(urlId);
 					if (!answer.drafting) {
 						notes.set(urlId, {
 							...syncNote(answer),
@@ -4645,7 +7174,11 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 					return;
 				}
 				const refused = e instanceof ApiError ? answerOf(e.status, e.body) : null;
-				if (refused) return showAnswer(refused, urlId);
+				if (refused) {
+					const waits = waitingOf(refused);
+					if (waits) park(urlId, waits, ctx.newest);
+					return showAnswer(refused, urlId);
+				}
 				const needsProfile = e instanceof ApiError && e.status === 404 && e.body?.needs_profile === true;
 				const said = e instanceof ApiError && typeof e.body?.username === "string" ? e.body.username : ctx.handle;
 				const who = /^[a-z0-9._]{1,30}$/i.test(said ?? "") ? said : "";
@@ -4704,10 +7237,38 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 					} } : {},
 					onClose: release
 				});
+			} finally {
+				cardRunning = null;
+				if (locked) dropLock(urlId);
 			}
 		}
+		ui = createChatUi({
+			host,
+			win,
+			dm,
+			drafts,
+			girl: girlOf,
+			firstSync: (thread) => syncFromPage(thread),
+			firstSyncing: (thread) => cardRunning === keyOf(thread),
+			syncNow: (thread) => {
+				const th = dm.thread(thread);
+				if (th && autoDueFor(th)) scheduleAuto(0);
+			},
+			settled: (thread) => {
+				const th = dm.thread(thread);
+				return !autoBusy.has(th?.key ?? thread) && !(th && autoDueFor(th));
+			},
+			showConnect,
+			redraw: () => {
+				if (!held) panel.render(idle());
+			}
+		});
 		const onReady = () => {
-			if (dm.ingestDocument(win.document, threadFromPath(win.location.pathname))) noteChats();
+			ui?.watch();
+			if (dm.ingestDocument(win.document)) {
+				noteChats();
+				scheduleAuto();
+			}
 			const pending = host.get(SYNC_ON_LOAD, null);
 			if (pending) {
 				host.del(SYNC_ON_LOAD);
@@ -4722,8 +7283,14 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				menuOpen = null;
 				pane = null;
 				paneSought = 0;
-				if (!panel.isWorking()) held = false;
+				if (!panel.isWorking()) {
+					held = false;
+					cardSync = null;
+					cardRunning = null;
+				}
+				ui?.chatChanged();
 				refresh();
+				reviewLanded();
 				win.setTimeout(refresh, 6100);
 			});
 			win.setTimeout(refresh, 6100);
@@ -4732,6 +7299,8 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 					askingToConnect = false;
 					release();
 				} else refresh();
+				scheduleAuto(0);
+				reviewLanded();
 			});
 		};
 		if (win.document.readyState === "loading") win.document.addEventListener("DOMContentLoaded", onReady, { once: true });
@@ -4748,7 +7317,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		}
 	}
 	var DEFAULT_STYLE = "position:absolute;top:6px;right:6px;z-index:5;pointer-events:auto";
-	var CSS$1 = `
+	var CSS = `
 :host { all: initial; }
 .chip {
   display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px 0 6px; border: 0; border-radius: 999px;
@@ -4920,7 +7489,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			}];
 		}
 	}
-	var ICON$1 = {
+	var ICON = {
 		plus: { d: ["M12 5v14", "M5 12h14"] },
 		alert: { d: ["M12 7v6", "M12 17h.01"] },
 		eye: { d: ["M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z", "M10 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0"] },
@@ -5027,7 +7596,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			const host = this.doc.createElement("rizzbot-connect-mark");
 			const root = closedShadow(host);
 			const style = this.doc.createElement("style");
-			style.textContent = CSS$1;
+			style.textContent = CSS;
 			root.appendChild(style);
 			const wrap = this.doc.createElement("span");
 			root.appendChild(wrap);
@@ -5138,8 +7707,8 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 					const svg = this.doc.createElementNS(SVG_NS, "svg");
 					svg.setAttribute("viewBox", "0 0 24 24");
 					svg.setAttribute("aria-hidden", "true");
-					if (ICON$1[badge.icon].fill) svg.setAttribute("class", "fill");
-					for (const d of ICON$1[badge.icon].d) {
+					if (ICON[badge.icon].fill) svg.setAttribute("class", "fill");
+					for (const d of ICON[badge.icon].d) {
 						const path = this.doc.createElementNS(SVG_NS, "path");
 						path.setAttribute("d", d);
 						svg.appendChild(path);
@@ -5817,7 +8386,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		if (kind === "tinder-import" || kind === "instagram-import" || kind === "from-video") return "import";
 		return "other";
 	}
-	var HOLD$1 = {
+	var HOLD = {
 		no_reply: {
 			label: "Don't reply",
 			icon: "pause"
@@ -5921,7 +8490,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			action: b.slug ? "review" : null
 		};
 		if (f.ready && !f.behind && !f.moved) {
-			const call = f.ready.hold ? HOLD$1[f.ready.hold] : null;
+			const call = f.ready.hold ? HOLD[f.ready.hold] : null;
 			if (call) return quiet({
 				label: call.label,
 				tone: "rose",
@@ -6216,1045 +8785,17 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 	function atBottom(scroller) {
 		return !!scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
 	}
-	function normalizeQuote(s) {
-		return s.toLowerCase().replace(/[‘’‚‛]/g, "'").replace(/[“”„‟]/g, "\"").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
-	}
-	var distinctive = (norm) => norm.length >= 12 || norm.split(" ").length >= 3;
-	function matchOne(inner, msgs) {
-		for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].text === inner) return msgs[i];
-		const norm = normalizeQuote(inner);
-		if (!norm) return null;
-		for (let i = msgs.length - 1; i >= 0; i--) if (normalizeQuote(msgs[i].text) === norm) return msgs[i];
-		if (distinctive(norm)) {
-			for (let i = msgs.length - 1; i >= 0; i--) if (normalizeQuote(msgs[i].text).includes(norm)) return msgs[i];
-		}
-		return null;
-	}
-	function matchQuote(inner, msgs) {
-		if (!inner) return null;
-		const direct = matchOne(inner, msgs);
-		if (direct) return {
-			from: direct.from,
-			full: direct.text
-		};
-		const parts = inner.split(/\s+\/\s+/);
-		if (parts.length < 2) return null;
-		const found = parts.map((p) => matchOne(p, msgs));
-		if (found.some((m) => !m)) return null;
+	function chatPage(doc, win) {
 		return {
-			from: found[0].from,
-			full: found.map((m) => m.text).join(" / ")
+			name: "Tinder",
+			spot: () => chatParts(doc, win.location.pathname),
+			messages: () => chatMessages(chatParts(doc, win.location.pathname)?.list ?? null),
+			atFoot: atBottom,
+			toFoot: (scroller) => {
+				scroller.scrollTop = scroller.scrollHeight;
+			},
+			boxRoom: "10px 16px 10px"
 		};
-	}
-	function quotes(text, msgs, out) {
-		let at = 0;
-		const plain = (to) => {
-			if (to > at) out.push({
-				kind: "text",
-				text: text.slice(at, to)
-			});
-		};
-		for (const m of text.matchAll(/"([^"\n]{1,300})"|“([^”\n]{1,300})”/g)) {
-			const i = m.index ?? 0;
-			const inner = m[1] ?? m[2] ?? "";
-			const hit = matchQuote(inner, msgs);
-			if (!hit) continue;
-			plain(i);
-			out.push({
-				kind: "quote",
-				text: inner,
-				from: hit.from,
-				full: hit.full
-			});
-			at = i + m[0].length;
-		}
-		plain(text.length);
-	}
-	function pieces(text, msgs) {
-		const out = [];
-		let at = 0;
-		for (const m of text.matchAll(/`([^`\n]{1,300})`|\*\*([^*\n]{1,200})\*\*/g)) {
-			const i = m.index ?? 0;
-			quotes(text.slice(at, i), msgs, out);
-			out.push(m[1] !== void 0 ? {
-				kind: "send",
-				text: m[1]
-			} : {
-				kind: "bold",
-				text: m[2] ?? ""
-			});
-			at = i + m[0].length;
-		}
-		quotes(text.slice(at), msgs, out);
-		return out;
-	}
-	var paragraphs = (text) => text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
-	function pieceNodes(doc, text, msgs) {
-		return pieces(text, msgs).map((p) => {
-			if (p.kind === "text") return doc.createTextNode(p.text);
-			const el = doc.createElement(p.kind === "bold" ? "b" : "span");
-			el.textContent = p.text;
-			if (p.kind === "quote") {
-				el.className = `q ${p.from}`;
-				el.title = p.full === p.text ? p.from === "her" ? "her message" : "your message" : `${p.from === "her" ? "her message" : "your message"}: ${p.full}`;
-			} else if (p.kind === "send") el.className = "sp";
-			return el;
-		});
-	}
-	var inchatTiming = {
-		clockMs: 400,
-		footMs: 1500,
-		footKnownMs: 4e3
-	};
-	var LEVELS = [
-		{
-			id: "fast",
-			label: "Fast",
-			about: "A quicker, lighter model. Good for a quick look.",
-			icon: "rabbit"
-		},
-		{
-			id: "normal",
-			label: "Normal",
-			about: "The usual answer. Reads the playbook when you ask it to.",
-			icon: "gauge"
-		},
-		{
-			id: "deep",
-			label: "Deep",
-			about: "Always reads the playbook and thinks hardest. Slower.",
-			icon: "telescope"
-		}
-	];
-	var HOLD = {
-		no_reply: {
-			icon: "noReply",
-			tone: "38 92% 60%"
-		},
-		react: {
-			icon: "heart",
-			tone: "350 89% 66%"
-		},
-		wait: {
-			icon: "clock",
-			tone: "211 100% 68%"
-		}
-	};
-	var svg = (d, fill = "none") => `<svg viewBox="0 0 24 24" fill="${fill}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-	var ICON = {
-		send: svg("<path d=\"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z\"/><path d=\"m21.854 2.147-10.94 10.939\"/>"),
-		info: svg("<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 16v-4\"/><path d=\"M12 8h.01\"/>"),
-		chev: svg("<path d=\"m6 9 6 6 6-6\"/>"),
-		right: svg("<path d=\"m9 18 6-6-6-6\"/>"),
-		check: svg("<path d=\"M20 6 9 17l-5-5\"/>"),
-		up: svg("<path d=\"m5 12 7-7 7 7\"/><path d=\"M12 19V5\"/>"),
-		out: svg("<path d=\"M7 7h10v10\"/><path d=\"M7 17 17 7\"/>"),
-		loader: svg("<path d=\"M21 12a9 9 0 1 1-6.219-8.56\"/>"),
-		spark: svg("<path d=\"M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z\"/><path d=\"M20 3v4\"/><path d=\"M22 5h-4\"/><path d=\"M4 17v2\"/><path d=\"M5 18H3\"/>"),
-		gauge: svg("<path d=\"m12 14 4-4\"/><path d=\"M3.34 19a10 10 0 1 1 17.32 0\"/>"),
-		rabbit: svg("<path d=\"M13 16a3 3 0 0 1 2.24 5\"/><path d=\"M18 12h.01\"/><path d=\"M18 21h-8a4 4 0 0 1-4-4 7 7 0 0 1 7-7h.2L9.6 6.4a1 1 0 1 1 2.8-2.8L15.8 7h.2c3.3 0 6 2.7 6 6v1a2 2 0 0 1-2 2h-1a3 3 0 0 0-3 3\"/><path d=\"M20 8.54V4a2 2 0 1 0-4 0v3\"/><path d=\"M7.612 12.524a3 3 0 1 0-1.6 4.3\"/>"),
-		telescope: svg("<path d=\"m10.065 12.493-6.18 1.318a.934.934 0 0 1-1.108-.702l-.537-2.15a1.07 1.07 0 0 1 .691-1.265l13.504-4.44\"/><path d=\"m13.56 11.747 4.332-.924\"/><path d=\"m16 21-3.105-6.21\"/><path d=\"M16.485 5.94a2 2 0 0 1 1.455-2.425l1.09-.272a1 1 0 0 1 1.212.727l1.515 6.06a1 1 0 0 1-.727 1.213l-1.09.272a2 2 0 0 1-2.425-1.455z\"/><path d=\"m6.158 8.633 1.114 4.456\"/><path d=\"m8 21 3.105-6.21\"/><circle cx=\"12\" cy=\"13\" r=\"2\"/>"),
-		noReply: svg("<path d=\"M20.5 14.9A9 9 0 0 0 9.1 3.5\"/><path d=\"m2 2 20 20\"/><path d=\"M5.6 5.6C3 8.3 2.2 12.5 4 16l-2 6 6-2c3.4 1.8 7.6 1.1 10.3-1.7\"/>"),
-		heart: svg("<path d=\"M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z\"/>", "currentColor"),
-		clock: svg("<circle cx=\"12\" cy=\"12\" r=\"10\"/><polyline points=\"12 6 12 12 16 14\"/>")
-	};
-	var CSS = `
-:host { all: initial; display: block; }
-* { box-sizing: border-box; }
-.wrap { container-type: inline-size; font: 14px/1.5 "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: hsl(220 14% 93%); -webkit-font-smoothing: antialiased; text-align: left;
-  --round: Regola, "Gotham Rounded", ui-rounded, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --green: linear-gradient(135deg, hsl(152 65% 34%), hsl(160 70% 28%)); }
-button { font: inherit; color: inherit; cursor: pointer; }
-button:focus-visible, textarea:focus-visible, [role="button"]:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-svg { width: 16px; height: 16px; flex: none; display: block; }
-/* her page's spinner: the open ring, turning */
-.spin { width: 14px; height: 14px; flex: none; display: block; animation: rzspin 1s linear infinite; }
-.spin svg { width: 100%; height: 100%; }
-@keyframes rzspin { to { transform: rotate(360deg); } }
-/* a piece arriving: the card floats up into place; the box grows into its height, so the chat above it is
-   pushed up over a beat instead of jumping. Played once per chat, never when Tinder's redraw puts a piece back */
-.block.enter { animation: rzpop 220ms cubic-bezier(0.32, 0.72, 0, 1) both; }
-@keyframes rzpop { from { opacity: 0; transform: translateY(10px); } }
-.dockwrap { display: grid; grid-template-rows: 1fr; }
-.dockwrap > .dock { min-height: 0; }
-.dockwrap.enter { animation: rzgrow 220ms cubic-bezier(0.32, 0.72, 0, 1) both; }
-.dockwrap.enter > .dock { overflow: hidden; }
-@keyframes rzgrow { from { grid-template-rows: 0fr; opacity: 0; } to { grid-template-rows: 1fr; opacity: 1; } }
-
-/* ---- the card: as wide as its longest draft, at most 60% of the chat, on his side ---- */
-.block { padding: 10px 0 12px; display: flex; justify-content: flex-end; }
-/* a chat with no message yet has no message list: the card sits just above the box instead */
-.wrap[data-foot="1"] .block { padding: 6px 16px 4px; }
-.card { width: fit-content; min-width: min(100%, 300px); max-width: 60%; background: #0e0e11; border: 1px solid #222228; border-radius: 16px; padding: 6px; box-shadow: 0 10px 30px rgb(0 0 0 / .45); display: flex; flex-direction: column; }
-@container (max-width: 640px) { .card { max-width: 100%; } }
-.bar, .talk, .err { width: 0; min-width: 100%; }
-.rowd { display: flex; align-items: center; gap: 8px; padding: 8px 4px; position: relative; }
-.rowd + .rowd, .hold + .rowd { border-top: 1px solid rgb(255 255 255 / .07); }
-.rowd.dim { opacity: .4; }
-/* Send over info, stuck to the top of the row's left side, as on her page */
-.ctl { display: flex; flex-direction: column; align-items: center; align-self: flex-start; gap: 2px; flex: none; min-width: 32px; }
-.plane { width: 32px; height: 30px; border-radius: 8px; border: 0; background: hsl(350 89% 60%); color: #fff; display: grid; place-items: center; transition: background .15s; padding: 0; }
-.plane:hover { background: hsl(350 89% 55%); }
-.plane[disabled] { background: #26262c; color: #8b8b94; cursor: default; }
-.seat { position: relative; width: 32px; height: 26px; display: grid; place-items: center; border-radius: 8px; border: 0; background: none; color: hsl(240 4% 52%); padding: 0; flex: none; cursor: default; }
-button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05); color: hsl(220 14% 93%); }
-.seat img { width: 20px; height: 20px; display: block; }
-.seat.g { width: 28px; height: 32px; color: hsl(240 6% 66% / .5); }
-/* clipped a little past its edge: a folded follow-up is still laid out under the bubbles (only its track is 0
-   tall), and unclipped it hung out of the card's last row and added a blank band to the chat's scroll. The margin
-   leaves room for the sliver that peeks out, its hover nudge and its press area */
-.bubs { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding-left: 14px; overflow: clip; overflow-clip-margin: 12px; }
-.bub { position: relative; z-index: 2; max-width: 100%; background: var(--green); color: #fff; border-radius: 16px 16px 2px 16px; padding: 8px 12px; font: 16px/21px var(--round); white-space: pre-wrap; overflow-wrap: anywhere; }
-.bub.gone { opacity: .5; }
-/* her chat is on another app now: each bubble is its own Copy (the drafts drop-down's rules, core/panel.ts):
-   brighter under the pointer, never lifted, and "copied" floats on its corner, so the words never move */
-.bub.cpy { cursor: pointer; transition: filter .15s; }
-.bub.cpy:hover { filter: brightness(1.12); }
-.bub.cpy:active { filter: brightness(1.3); }
-.cp { position: absolute; top: -9px; right: 8px; z-index: 4; display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px; border-radius: 999px; background: #10b981; color: #fff; font: 500 11px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; white-space: nowrap; pointer-events: none; box-shadow: 0 1px 4px rgb(0 0 0 / .35); animation: rzcp .2s ease-out; }
-.cp svg { width: 10px; height: 10px; }
-@keyframes rzcp { from { opacity: 0; transform: translateY(4px); } }
-/* and one quiet line over the drafts says why there is no Send */
-.moved { width: 0; min-width: 100%; padding: 4px 8px 6px; text-align: right; font-size: 11.5px; line-height: 1.4; color: hsl(240 6% 66%); border-bottom: 1px solid rgb(255 255 255 / .07); }
-.bub.her { background: hsl(240 6% 15%); color: hsl(220 14% 90% / .85); border-radius: 16px 16px 16px 2px; align-self: flex-start; max-width: 85%; z-index: auto; }
-/* the hover cards: RizzBot's popover. Hover only: a press never pins one. As on her page, the grade's opens
-   under the grade, right edges level; the info card opens to the LEFT of the info button, level with it, in the
-   free space beside the card (so neither covers the line it is about) */
-.pop { position: absolute; left: auto; right: 0; top: calc(100% - 6px); z-index: 12; width: 304px; max-width: 100%; background: hsl(240 8% 6.5%); border: 1px solid hsl(240 6% 15%); border-radius: 10px; padding: 10px; box-shadow: 0 12px 32px rgb(0 0 0 / .6); display: none; flex-direction: column; gap: 6px; pointer-events: none; }
-.rowd.last .pop.g { top: auto; bottom: calc(100% - 6px); }
-.ctl .pop { right: calc(100% + 14px); top: 38px; max-width: min(304px, calc(100cqw - 100% - 44px)); }
-/* the last row is at the chat's foot: its info card grows upward from the row's bottom, or the chat's edge would cut it */
-.rowd.last .ctl .pop { top: auto; bottom: 4px; }
-/* a narrow chat: the card takes the whole width, so there is no room beside it and the info card opens under its row */
-@container (max-width: 640px) {
-  .ctl .pop { right: auto; left: 0; top: calc(100% - 6px); max-width: 100%; }
-  .rowd.last .ctl .pop { top: auto; bottom: calc(100% - 6px); }
-}
-.seat:hover + .pop, .seat:focus-visible + .pop { display: flex; }
-.pop p { margin: 0; font-size: 12.5px; line-height: 1.45; color: hsl(220 14% 93%); }
-.pop .lbl { font-size: 10px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: hsl(240 6% 66%); }
-.pop .why { color: hsl(240 6% 66%); }
-.pop b { font-weight: 600; }
-
-/* a follow-up (web/app/globals.css .fu-*): the follow-up bubble IS the sliver peeking out from behind the
-   draft's last bubble; a press floats it down into its own place while her likely reply flows in above it */
-.fu-zone { position: absolute; left: 0; right: 0; top: 50%; bottom: -10px; z-index: 3; cursor: pointer; }
-.fu-reveal { --fu-ease: cubic-bezier(0.32, 0.72, 0, 1); display: grid; grid-template-rows: 0fr; transition: grid-template-rows 300ms var(--fu-ease); align-self: stretch; }
-.fu-reveal[data-open="true"] { grid-template-rows: 1fr; }
-.fu-reveal > div { min-height: 0; }
-.fu-reveal:not([data-open="true"]) > * { pointer-events: none; }
-.fu-reveal:not([data-open="true"]) .fu-then { pointer-events: auto; }
-.fu-flow { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; }
-.fu-if { display: flex; align-items: center; gap: 8px; font-size: 9.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .14em; color: hsl(240 6% 66% / .5); }
-.fu-if::before, .fu-if::after { content: ""; height: 1px; flex: 1; }
-.fu-if::before { background: linear-gradient(to right, transparent, hsl(240 6% 15%)); }
-.fu-if::after { background: linear-gradient(to left, transparent, hsl(240 6% 15%)); }
-.fu-row { margin-top: 6px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-.fu-then { z-index: 1; transform-origin: 0 0; transform: translate(var(--fu-tx, 0px), var(--fu-ty, 0px)) scale(var(--fu-sx, 1), var(--fu-sy, 1)); opacity: .5; transition: transform 300ms var(--fu-ease), opacity 200ms ease; cursor: pointer; }
-.fu-then:not([data-ready]) { visibility: hidden; }
-.fu-reveal[data-hint="true"]:not([data-open="true"]) .fu-then { transform: translate(var(--fu-tx, 0px), calc(var(--fu-ty, 0px) + var(--fu-nudge, 0px))) scale(var(--fu-sx, 1), var(--fu-sy, 1)); opacity: .6; transition-duration: 180ms; }
-.fu-reveal[data-open="true"] .fu-then { transform: none; opacity: 1; visibility: visible; }
-.fu-skin { position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(135deg, hsl(153 46% 25%), hsl(160 50% 19%)); transition: opacity 180ms ease 110ms; }
-.fu-reveal[data-open="true"] .fu-skin { opacity: 0; transition: opacity 180ms ease; }
-.fu-text { position: relative; opacity: 0; transition: opacity 70ms ease; }
-.fu-reveal[data-open="true"] .fu-text { opacity: 1; transition: opacity 160ms ease 110ms; }
-.fu-flow, .fu-late { opacity: 0; transform: translateY(-6px); pointer-events: none; transition: opacity 110ms ease, transform 220ms var(--fu-ease); }
-.fu-reveal[data-open="true"] .fu-flow, .fu-reveal[data-open="true"] .fu-late { opacity: 1; transform: none; pointer-events: auto; transition: opacity 200ms ease 60ms, transform 300ms var(--fu-ease) 30ms; }
-.fu-reveal[data-open="true"] .fu-late { transition-delay: 140ms, 110ms; }
-.fu-reveal.still, .fu-reveal.still * { transition: none !important; }
-
-/* RizzBot's words, at the bottom of the card: folded behind her page's quiet "Worked for 14s" row, shown on a press */
-.bar { border-top: 1px solid rgb(255 255 255 / .07); padding: 6px 4px 2px; display: flex; flex-direction: column; gap: 4px; }
-.bar .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 20px; }
-.bar .lab { display: flex; width: fit-content; align-items: center; gap: 4px; border: 0; background: none; border-radius: 4px; padding: 2px 4px; font-size: 11.5px; color: hsl(240 6% 66% / .55); transition: color .15s; }
-.bar .lab:hover { color: hsl(240 6% 66%); }
-.bar .lab svg { width: 12px; height: 12px; transition: transform .15s; }
-.bar[data-open="1"] .lab svg { transform: rotate(90deg); }
-.bar .full { font-size: 13px; line-height: 1.55; color: #d6d6dc; padding: 0 4px 6px; }
-.full p, .ans p { margin: 0; }
-.full p + p, .ans p + p { margin-top: .7em; }
-.mark { width: 18px; height: 18px; border-radius: 50%; flex: none; display: block; }
-.side { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: hsl(240 6% 66% / .8); flex: none; margin-top: 1px; }
-.foot { border-top: 1px solid rgb(255 255 255 / .07); display: flex; justify-content: flex-end; padding: 8px 8px 4px; }
-/* a message of the chat it quotes: that message's bubble, his blue or her grey; a line to send: the drafts' green */
-.q { display: inline-block; max-width: 100%; padding: .12em .55em; border-radius: 12px; font-family: var(--round); font-size: .93em; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; }
-.q.him { background: linear-gradient(135deg, hsl(211 100% 52% / .55), hsl(228 85% 58% / .55)); color: hsl(0 0% 100% / .92); border-bottom-right-radius: 5px; }
-.q.her { background: hsl(240 6% 18%); box-shadow: inset 0 0 0 1px hsl(240 6% 27%); color: hsl(220 14% 88%); border-bottom-left-radius: 5px; }
-.sp { display: inline-block; max-width: 100%; padding: 0 .5em; border-radius: .7em .7em .25em .7em; font-family: var(--round); font-size: .95em; white-space: normal; overflow-wrap: anywhere; color: #fff; background: var(--green); }
-/* chat style: his message to RizzBot (her page's quiet neutral bubble) and the answer */
-.talk { border-top: 1px solid rgb(255 255 255 / .07); padding: 10px 8px 6px; display: flex; flex-direction: column; gap: 8px; }
-.talk .mine { align-self: flex-end; max-width: 85%; background: hsl(240 6% 12%); color: hsl(220 14% 93% / .9); border-radius: 14px 14px 2px 14px; padding: 6px 11px; font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
-.talk .ans { display: flex; gap: 8px; align-items: flex-start; }
-.talk .ans > div { font-size: 13px; line-height: 1.55; color: #d6d6dc; flex: 1; min-width: 0; }
-.talk .ans .mark { margin-top: 1px; }
-/* "don't reply" and its kin: her page's row (hold-row.tsx): the call's icon where Send sits, a dashed bubble with the call, one sentence why under it */
-.hold { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: 8px; padding: 8px 4px; }
-.hold .hi { display: flex; min-height: 32px; width: 32px; align-items: center; justify-content: center; }
-.hold .hi svg { width: 17px; height: 17px; }
-.hold .hb { display: flex; min-width: 0; flex-direction: column; align-items: flex-end; gap: 4px; }
-.hold .call { max-width: 92%; border-radius: 16px 16px 2px 16px; border: 1px dashed; padding: 5px 12px; font: 12.5px/1.625 var(--round); }
-.hold .because { max-width: 100%; text-align: right; font-size: 11.5px; line-height: 1.4; color: hsl(240 6% 66%); }
-.err { margin: 0; padding: 6px 8px 2px; font-size: 12px; line-height: 1.4; color: #f87171; text-align: right; }
-/* a row in the card's place: Connect, Import */
-.lone { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; padding: 4px 4px 0; }
-.state-line { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #d6d6dc; }
-.sub { color: hsl(240 6% 66% / .8); font-size: 12px; }
-.cta { display: inline-flex; height: 32px; align-items: center; gap: 6px; border: 0; border-radius: 8px; background: hsl(350 89% 60%); color: #fff; padding: 0 12px; font-size: 13px; font-weight: 600; }
-.cta:hover { background: hsl(350 89% 55%); }
-/* a run going: the words, and her page's sweep under them (.job-sweep) */
-.working { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; padding: 4px 4px 0; }
-.working .what { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #d6d6dc; }
-.track { width: 220px; max-width: 100%; height: 3px; border-radius: 999px; background: rgb(255 255 255 / .07); overflow: hidden; }
-.sweep { height: 100%; width: 40%; border-radius: 999px; background: hsl(350 89% 60% / .8); animation: rzsweep 1.7s ease-in-out infinite; }
-@keyframes rzsweep { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
-
-/* ---- the box: her page's composer ---- */
-.dock { padding: 2px 16px 10px; position: relative; }
-.dock .err { width: auto; min-width: 0; text-align: left; padding: 0 4px 6px; }
-.cbox { border-radius: 12px; border: 1px solid rgb(255 255 255 / .09); background: hsl(240 6% 10%); box-shadow: 0 8px 28px -10px rgba(0, 0, 0, .75); transition: border-color .15s; }
-.cbox:has(textarea:focus-visible) { border-color: rgb(255 255 255 / .25); }
-.cbox .r1 { display: flex; align-items: flex-start; padding: 6px 6px 0; }
-/* a size up from her page's 14px: beside Tinder's own 17px field the smaller one read as too small (owner, 2026-11-29) */
-.cbox textarea { display: block; min-height: 34px; min-width: 0; flex: 1; resize: none; background: transparent; border: 0; padding: 6px; font-family: inherit; font-size: 16px; line-height: 22px; color: hsl(220 14% 93%); outline: none; scrollbar-width: none; margin: 0; }
-.cbox textarea:focus-visible { outline: none; }
-.cbox textarea::placeholder { color: hsl(240 6% 66% / .5); }
-.cbox .r2 { margin-top: 4px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid rgb(255 255 255 / .06); padding: 6px; }
-.cbox .r2.dimmed { opacity: .7; }
-.cbox .l, .cbox .r { display: flex; align-items: center; gap: 4px; min-width: 0; position: relative; }
-.lvl, .open { display: flex; height: 28px; flex: none; align-items: center; gap: 4px; border-radius: 8px; border: 0; background: none; padding: 0 8px; font-size: 12px; color: hsl(240 6% 66%); transition: background .15s, color .15s; }
-.lvl:hover, .lvl[aria-expanded="true"], .open:hover { background: rgb(255 255 255 / .05); color: hsl(220 14% 93%); }
-.lvl[data-level="deep"] { color: #c4b5fd; }
-.lvl[data-level="fast"] { color: #7dd3fc; }
-.lvl span, .open span { font-weight: 500; }
-.lvl svg { width: 14px; height: 14px; }
-.lvl .c svg, .open svg { width: 12px; height: 12px; opacity: .6; }
-.open img { width: 14px; height: 14px; border-radius: 50%; display: block; }
-.menu { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 14; width: 256px; max-width: calc(100cqw - 44px); background: hsl(240 8% 6.5%); border: 1px solid hsl(240 6% 15%); border-radius: 10px; padding: 4px; box-shadow: 0 12px 32px rgb(0 0 0 / .6); display: none; flex-direction: column; }
-.menu[data-open="1"] { display: flex; }
-.menu button { display: flex; align-items: flex-start; gap: 10px; border: 0; background: none; border-radius: 6px; padding: 8px; text-align: left; color: hsl(220 14% 93%); }
-.menu button:hover { background: hsl(240 6% 15%); }
-.menu .words { flex: 1; min-width: 0; }
-.menu b { display: block; font-size: 14px; font-weight: 400; }
-.menu small { display: block; font-size: 12px; line-height: 1.375; color: hsl(240 6% 66%); }
-.menu svg { margin-top: 2px; color: hsl(240 6% 66%); }
-.menu .tick svg { color: hsl(220 14% 93%); }
-.sug { display: flex; height: 32px; min-width: 100px; flex: none; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 8px; background: hsl(350 89% 60%); padding: 0 12px; font-size: 13px; font-weight: 600; color: #fff; transition: background .15s; }
-.sug:hover { background: hsl(350 89% 60% / .9); }
-.sug[disabled] { opacity: .5; pointer-events: none; }
-.sug .up svg { margin-left: -3px; }
-`;
-	var PEEK_PX = 5;
-	var NUDGE_PX = 2;
-	var COPIED_MS = 1200;
-	var JUST_OPENED_MS = 2e3;
-	var InChat = class {
-		doc;
-		win;
-		on;
-		cardHost;
-		cardWrap;
-		boxHost;
-		boxWrap;
-		view = {
-			card: { kind: "none" },
-			box: {
-				show: false,
-				busy: false
-			}
-		};
-		cardKey = "";
-		openSet = null;
-		openFollow = new Set();
-		measures = [];
-		level = "normal";
-		cardError = null;
-		boxError = null;
-		field = null;
-		sug = null;
-		lvl = null;
-		menu = null;
-		row2 = null;
-		boxErr = null;
-		wasCard = false;
-		wasBox = false;
-		watching = false;
-		typing = false;
-		boxRoot = null;
-		stuck = false;
-		cardPlacedFor = null;
-		match = null;
-		hasMessages = null;
-		listless = null;
-		footFor = null;
-		matchSince = 0;
-		dockWrap = null;
-		cardShown = "";
-		boxFor = null;
-		constructor(doc, win, on, level = "normal") {
-			this.doc = doc;
-			this.win = win;
-			this.on = on;
-			this.level = isLevel(level) ? level : "normal";
-			[this.cardHost, this.cardWrap] = this.shadow("card");
-			[this.boxHost, this.boxWrap, this.boxRoot] = this.shadow("box");
-			this.buildBox();
-			for (const type of [
-				"keydown",
-				"keypress",
-				"keyup"
-			]) this.boxHost.addEventListener(type, (e) => e.stopPropagation());
-		}
-		shadow(part) {
-			const host = this.doc.createElement("rizzbot-connect-inchat");
-			host.setAttribute("data-part", part);
-			const root = closedShadow(host);
-			const style = this.doc.createElement("style");
-			style.textContent = CSS;
-			root.appendChild(style);
-			const wrap = this.doc.createElement("div");
-			wrap.className = "wrap";
-			root.appendChild(wrap);
-			return [
-				host,
-				wrap,
-				root
-			];
-		}
-		el(tag, cls, text) {
-			const n = this.doc.createElement(tag);
-			if (cls) n.className = cls;
-			if (text !== void 0) n.textContent = text;
-			return n;
-		}
-		icon(name, cls) {
-			const s = this.el("span", cls);
-			if (!cls) s.style.display = "contents";
-			s.innerHTML = ICON[name];
-			return s;
-		}
-		spinner() {
-			return this.icon("loader", "spin");
-		}
-		button(cls, label, press) {
-			const b = this.el("button", cls);
-			b.type = "button";
-			b.setAttribute("aria-label", label);
-			b.addEventListener("click", press);
-			return b;
-		}
-		mark() {
-			const img = this.el("img", "mark");
-			img.src = LOGO;
-			img.alt = "RizzBot";
-			return img;
-		}
-		words(into, text, msgs) {
-			for (const p of paragraphs(text)) {
-				const el = this.el("p");
-				el.append(...pieceNodes(this.doc, p, msgs));
-				into.append(el);
-			}
-			return into;
-		}
-		render(view, errors = {}, match = null, hasMessages = null) {
-			this.view = view;
-			if (match !== this.match) {
-				this.matchSince = this.win.performance.now();
-				this.footFor = null;
-			}
-			this.match = match;
-			this.hasMessages = hasMessages;
-			this.cardError = errors.card ?? null;
-			this.boxError = errors.box ?? null;
-			this.draw();
-		}
-		setLevel(level) {
-			const next = isLevel(level) ? level : "normal";
-			if (next === this.level) return;
-			this.level = next;
-			this.drawLevel();
-		}
-		boxText() {
-			return this.field?.value ?? "";
-		}
-		clearBox() {
-			this.setBox("");
-		}
-		setBox(text) {
-			if (!this.field || this.field.value === text) return;
-			this.field.value = text;
-			this.grow();
-			this.face();
-		}
-		draw() {
-			const parts = chatParts(this.doc, this.win.location.pathname);
-			const stick = atBottom(parts?.scroller ?? null);
-			const msgs = parts && this.view.card.kind === "drafts" ? chatMessages(parts.list) : [];
-			const key = JSON.stringify([
-				this.view.card,
-				this.cardError,
-				this.view.card.kind === "drafts" && this.openSet === this.view.card.drafts.id,
-				msgs.length,
-				msgs[msgs.length - 1]?.text ?? ""
-			]);
-			if (key !== this.cardKey) {
-				this.cardKey = key;
-				this.cardWrap.textContent = "";
-				this.measures = [];
-				const card = this.buildCard(this.view.card, msgs);
-				const v = this.view.card;
-				const shown = v.kind === "none" ? "" : `${this.match}|${v.kind}|${v.kind === "drafts" ? v.drafts.id : ""}`;
-				if (card && shown !== this.cardShown) {
-					card.classList.add("enter");
-					card.addEventListener("animationend", (e) => {
-						if (e.target === card) card.classList.remove("enter");
-					});
-				}
-				this.cardShown = shown;
-				if (card) this.cardWrap.appendChild(card);
-				if (this.cardHost.isConnected) this.entranceOver();
-			}
-			this.face();
-			this.place();
-			this.measure();
-			if (stick && parts?.scroller) parts.scroller.scrollTop = parts.scroller.scrollHeight;
-		}
-		measure() {
-			for (const m of this.measures) m();
-		}
-		buildCard(v, msgs) {
-			if (v.kind === "none") return null;
-			const block = this.el("div", "block");
-			if (v.kind === "drafting") {
-				const w = this.el("div", "working");
-				const what = this.el("div", "what");
-				what.append(this.spinner(), this.doc.createTextNode(stageWords(v.stage)));
-				const track = this.el("div", "track");
-				track.append(this.el("div", "sweep"));
-				w.append(what, track);
-				block.append(w);
-				return block;
-			}
-			if (v.kind !== "drafts") {
-				const lone = this.el("div", "lone");
-				const line = this.el("span", "state-line");
-				if (v.kind === "connect") {
-					line.append(this.mark(), this.doc.createTextNode("Connect RizzBot to see her drafts here"));
-					const b = this.button("cta", "Connect RizzBot", () => this.on.onConnect());
-					b.textContent = "Connect";
-					lone.append(line, b);
-				} else if (v.kind === "import") {
-					line.append(this.mark(), this.doc.createTextNode(`${v.name} is not in RizzBot yet`));
-					const b = this.button("cta", `Import ${v.name}`, () => this.on.onImport());
-					b.textContent = `Import ${v.name}`;
-					lone.append(line, b);
-				} else {
-					line.append(this.spinner(), this.doc.createTextNode(`Importing ${v.name}`));
-					lone.append(line);
-				}
-				block.append(lone);
-				return block;
-			}
-			const d = v.drafts;
-			const card = this.el("div", "card");
-			if (v.moved) card.append(this.el("p", "moved", `Her chat is on ${v.moved} now. Press a bubble to copy it.`));
-			if (d.hold) card.append(this.holdRow(d.hold));
-			const pending = d.grading;
-			d.lines.forEach((line, i) => card.append(this.row(d, line, v.sending, pending, i === d.lines.length - 1, v.moved)));
-			const side = v.sending ? `sending ${Math.min(v.sending.done + 1, v.sending.of)} of ${v.sending.of}` : v.working ? v.working : pending && !d.lines.every((l) => l.grade) ? "grading" : null;
-			const sideEl = () => {
-				const s = this.el("span", "side");
-				s.append(this.spinner(), this.doc.createTextNode(side));
-				return s;
-			};
-			if (d.ask) {
-				const talk = this.el("div", "talk");
-				talk.append(this.el("div", "mine", d.ask));
-				if (d.words) {
-					const ans = this.el("div", "ans");
-					ans.append(this.mark(), this.words(this.el("div"), d.words, msgs));
-					talk.append(ans);
-				}
-				if (side) talk.append(sideEl());
-				card.append(talk);
-			} else if (d.words) {
-				const open = this.openSet === d.id;
-				const bar = this.el("div", "bar");
-				bar.setAttribute("data-open", open ? "1" : "0");
-				const top = this.el("div", "top");
-				const lab = this.button("lab", open ? "fold RizzBot's words" : "read RizzBot's words", () => {
-					this.openSet = open ? null : d.id;
-					this.draw();
-				});
-				lab.setAttribute("aria-expanded", String(open));
-				lab.append(this.doc.createTextNode(workedWords(d.worked)), this.icon("right"));
-				top.append(lab);
-				if (side) top.append(sideEl());
-				bar.append(top);
-				if (open) bar.append(this.words(this.el("div", "full"), d.words, msgs));
-				card.append(bar);
-			} else if (side) {
-				const foot = this.el("div", "foot");
-				foot.append(sideEl());
-				card.append(foot);
-			}
-			if (this.cardError) card.append(this.el("p", "err", this.cardError));
-			block.append(card);
-			return block;
-		}
-		holdRow(h) {
-			const { icon, tone } = HOLD[h.kind];
-			const row = this.el("div", "hold");
-			const hi = this.icon(icon, "hi");
-			hi.style.color = `hsl(${tone})`;
-			const hb = this.el("div", "hb");
-			const call = this.el("span", "call", h.title.toLowerCase());
-			call.style.color = `hsl(${tone})`;
-			call.style.borderColor = `hsl(${tone} / 0.65)`;
-			hb.append(call);
-			if (h.why) hb.append(this.el("span", "because", h.why));
-			row.append(hi, hb);
-			return row;
-		}
-		row(d, line, sending, pending, last, moved) {
-			const busy = sending?.line === line.index;
-			const row = this.el("div", `rowd${sending && !busy ? " dim" : ""}${last ? " last" : ""}`);
-			const ctl = this.el("span", "ctl");
-			if (!moved) {
-				const plane = this.button("plane", busy ? "sending" : "send this line on Tinder", () => this.on.onSend(d.id, line));
-				plane.title = "Send on Tinder";
-				plane.append(busy ? this.spinner() : this.icon("send"));
-				if (sending) plane.disabled = true;
-				ctl.append(plane);
-			}
-			if (line.why) {
-				const info = this.hoverOnly(this.button("seat", "why this line", () => {}));
-				info.append(this.icon("info"));
-				const pop = this.el("div", "pop");
-				pop.setAttribute("role", "tooltip");
-				pop.append(this.el("p", "lbl", "Why this line"), this.el("p", "why", line.why));
-				ctl.append(info, pop);
-			}
-			const bubs = this.el("div", "bubs");
-			const drawn = bubblesOf(line.text).map((b, j) => this.el("div", `bub${busy && j < sending.done ? " gone" : ""}`, b));
-			if (moved) for (const b of drawn) this.copyable(b, moved);
-			bubs.append(...drawn);
-			if (line.her && line.then && drawn.length) this.followUp(bubs, drawn[drawn.length - 1], `${d.id}:${line.index}`, line.her, line.then);
-			row.append(ctl, bubs);
-			if (line.grade) {
-				const hex = CHESS_HEX[line.grade.rating] ?? "#a1a1aa";
-				const seat = this.hoverOnly(this.button("seat g", line.grade.word, () => {}));
-				const img = this.el("img");
-				img.src = CHESS_ICON[line.grade.rating] ?? "";
-				img.alt = line.grade.word;
-				img.style.filter = `drop-shadow(0 0 6px ${hex}55)`;
-				seat.append(img);
-				const pop = this.el("div", "pop g");
-				pop.setAttribute("role", "tooltip");
-				const p = this.el("p");
-				const b = this.el("b", void 0, `${line.grade.word}.`);
-				b.style.color = hex;
-				p.append(b);
-				if (line.grade.we) p.append(this.doc.createTextNode(` ${line.grade.we}`));
-				pop.append(p);
-				row.append(seat, pop);
-			} else if (pending) {
-				const seat = this.el("span", "seat g");
-				seat.title = "grading";
-				seat.append(this.spinner());
-				row.append(seat);
-			}
-			return row;
-		}
-		copyable(bub, moved) {
-			const text = bub.textContent ?? "";
-			bub.classList.add("cpy");
-			bub.setAttribute("role", "button");
-			bub.tabIndex = 0;
-			bub.setAttribute("aria-label", `copy: ${text}`);
-			bub.title = `Copy, to send on ${moved}`;
-			const copy = () => void copyText(this.doc, text).then((ok) => {
-				if (!ok || !bub.isConnected) return;
-				try {
-					bub.animate?.([
-						{
-							transform: "scale(1)",
-							filter: "brightness(1)"
-						},
-						{
-							transform: "scale(0.96)",
-							filter: "brightness(1.35)",
-							offset: .35
-						},
-						{
-							transform: "scale(1)",
-							filter: "brightness(1)"
-						}
-					], {
-						duration: 260,
-						easing: "ease-out"
-					});
-				} catch {}
-				bub.querySelector(".cp")?.remove();
-				const tag = this.el("span", "cp");
-				tag.setAttribute("aria-live", "polite");
-				tag.innerHTML = ICON.check;
-				tag.append(this.doc.createTextNode("copied"));
-				bub.append(tag);
-				this.win.setTimeout(() => tag.remove(), COPIED_MS);
-			});
-			bub.addEventListener("click", (e) => {
-				if (e.target?.closest?.(".fu-zone")) return;
-				copy();
-			});
-			bub.addEventListener("keydown", (e) => {
-				if (e.target !== bub || e.key !== "Enter" && e.key !== " ") return;
-				e.preventDefault();
-				copy();
-			});
-		}
-		hoverOnly(b) {
-			b.addEventListener("click", () => b.blur());
-			return b;
-		}
-		followUp(bubs, anchor, key, her, then) {
-			const lines = (t) => t.split("\n").map((b) => b.trim()).filter(Boolean);
-			const thenLines = lines(then);
-			if (!thenLines.length) return;
-			const reveal = this.el("div", "fu-reveal still");
-			const inner = this.el("div");
-			const flow = this.el("div", "fu-flow");
-			flow.append(this.el("div", "fu-if", "if she says"), ...lines(her).map((b) => this.el("div", "bub her", b)));
-			const rowEl = this.el("div", "fu-row");
-			const f = this.el("div", "bub fu-then");
-			f.setAttribute("role", "button");
-			f.tabIndex = 0;
-			f.append(this.el("span", "fu-skin"), this.el("span", "fu-text", thenLines[0]));
-			rowEl.append(f, ...thenLines.slice(1).map((b) => this.el("div", "bub fu-late", b)));
-			inner.append(flow, rowEl);
-			reveal.append(inner);
-			const set = (open) => {
-				reveal.setAttribute("data-open", String(open));
-				f.setAttribute("aria-expanded", String(open));
-				f.setAttribute("aria-label", open ? "hide her likely reply and your next message" : "show her likely reply and your next message");
-			};
-			set(this.openFollow.has(key));
-			const toggle = () => {
-				const open = !this.openFollow.has(key);
-				if (open) this.openFollow.add(key);
-				else this.openFollow.delete(key);
-				const scroller = chatParts(this.doc, this.win.location.pathname)?.scroller ?? null;
-				const stick = atBottom(scroller);
-				reveal.classList.remove("still");
-				set(open);
-				if (stick && scroller) for (const ms of [
-					120,
-					240,
-					340
-				]) this.win.setTimeout(() => scroller.scrollTop = scroller.scrollHeight, ms);
-			};
-			const hint = (on) => reveal.setAttribute("data-hint", String(on));
-			const zone = this.el("span", "fu-zone");
-			zone.setAttribute("aria-hidden", "true");
-			for (const t of [zone, f]) {
-				t.addEventListener("click", toggle);
-				t.addEventListener("pointerenter", (e) => {
-					if (e.pointerType === "mouse") hint(true);
-				});
-				t.addEventListener("pointerleave", () => hint(false));
-			}
-			f.addEventListener("keydown", (e) => {
-				if (e.key === "Enter" || e.key === " ") {
-					e.preventDefault();
-					toggle();
-				}
-			});
-			anchor.append(zone);
-			bubs.append(reveal);
-			this.measures.push(() => {
-				const op = f.offsetParent;
-				if (!op || !anchor.isConnected || !f.offsetWidth || !f.offsetHeight) return;
-				const pr = op.getBoundingClientRect();
-				const ar = anchor.getBoundingClientRect();
-				const left = ar.left - pr.left - op.clientLeft + 10;
-				const top = ar.top - pr.top - op.clientTop + 8;
-				const w = Math.max(8, ar.width - 20);
-				const h = ar.height - 8 + PEEK_PX;
-				f.style.setProperty("--fu-tx", `${(left - f.offsetLeft).toFixed(2)}px`);
-				f.style.setProperty("--fu-ty", `${(top - f.offsetTop).toFixed(2)}px`);
-				f.style.setProperty("--fu-sx", (w / f.offsetWidth).toFixed(4));
-				f.style.setProperty("--fu-sy", (h / f.offsetHeight).toFixed(4));
-				f.style.setProperty("--fu-nudge", `${NUDGE_PX}px`);
-				f.setAttribute("data-ready", "true");
-			});
-		}
-		buildBox() {
-			const dock = this.el("div", "dock");
-			this.boxErr = this.el("p", "err");
-			this.boxErr.hidden = true;
-			const box = this.el("div", "cbox");
-			const r1 = this.el("div", "r1");
-			const ta = this.el("textarea");
-			ta.rows = 1;
-			ta.setAttribute("aria-label", "message to RizzBot");
-			ta.placeholder = "ask anything, tweak a line, or press Suggest";
-			ta.addEventListener("input", () => {
-				this.grow();
-				this.face();
-			});
-			ta.addEventListener("keydown", (e) => {
-				if (e.key === "Enter" && !e.isComposing && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
-					e.preventDefault();
-					if (ta.value.trim()) this.press();
-				}
-			});
-			this.field = ta;
-			r1.append(ta);
-			const r2 = this.el("div", "r2");
-			this.row2 = r2;
-			const left = this.el("div", "l");
-			const lvl = this.button("lvl", "answer level", () => this.toggleMenu());
-			lvl.title = "how hard RizzBot thinks";
-			this.lvl = lvl;
-			const menu = this.el("div", "menu");
-			menu.setAttribute("role", "menu");
-			this.menu = menu;
-			const open = this.button("open", "open her in RizzBot", () => this.on.onOpen());
-			open.title = "open her in RizzBot";
-			const logo = this.el("img");
-			logo.src = LOGO;
-			logo.alt = "";
-			open.append(logo, this.el("span", void 0, "Open in RizzBot"), this.icon("out"));
-			left.append(lvl, menu, open);
-			const right = this.el("div", "r");
-			const sug = this.button("sug", "Suggest the next line", () => this.press());
-			this.sug = sug;
-			right.append(sug);
-			r2.append(left, right);
-			box.append(r1, r2);
-			dock.append(this.boxErr, box);
-			const dockWrap = this.el("div", "dockwrap");
-			dockWrap.addEventListener("animationend", (e) => {
-				if (e.target === dockWrap) dockWrap.classList.remove("enter");
-			});
-			dockWrap.append(dock);
-			this.dockWrap = dockWrap;
-			this.boxWrap.append(dockWrap);
-			this.drawLevel();
-			this.doc.addEventListener("pointerdown", (e) => {
-				if (this.menu?.getAttribute("data-open") === "1" && e.target !== this.boxHost) this.toggleMenu(false);
-			}, true);
-		}
-		press() {
-			if (!this.field || this.view.box.busy) return;
-			const text = this.field.value.trim();
-			if (text) this.on.onAsk(text, this.level);
-			else this.on.onSuggest(this.level);
-		}
-		toggleMenu(open = this.menu?.getAttribute("data-open") !== "1") {
-			if (!this.menu || !this.lvl) return;
-			this.menu.setAttribute("data-open", open ? "1" : "0");
-			this.lvl.setAttribute("aria-expanded", String(open));
-		}
-		drawLevel() {
-			if (!this.lvl || !this.menu) return;
-			const cur = LEVELS.find((l) => l.id === this.level);
-			this.lvl.textContent = "";
-			this.lvl.setAttribute("data-level", cur.id);
-			this.lvl.setAttribute("aria-label", `answer level: ${cur.label}`);
-			this.lvl.append(this.icon(cur.icon), this.el("span", void 0, cur.label), this.icon("chev", "c"));
-			this.menu.textContent = "";
-			for (const l of LEVELS) {
-				const b = this.button("", l.label, () => {
-					this.level = l.id;
-					this.on.onLevel(l.id);
-					this.drawLevel();
-					this.toggleMenu(false);
-				});
-				b.setAttribute("role", "menuitem");
-				const words = this.el("span", "words");
-				words.append(this.el("b", void 0, l.label), this.el("small", void 0, l.about));
-				b.append(this.icon(l.icon), words);
-				if (l.id === this.level) b.append(this.icon("check", "tick"));
-				this.menu.append(b);
-			}
-		}
-		grow() {
-			const ta = this.field;
-			if (!ta) return;
-			ta.style.height = "auto";
-			ta.style.height = ta.value ? `${Math.min(ta.scrollHeight, 144)}px` : `34px`;
-		}
-		face() {
-			const sug = this.sug;
-			if (!sug || !this.field) return;
-			const busy = this.view.box.busy;
-			const has = !!this.field.value.trim();
-			const face = busy ? "busy" : has ? "send" : "suggest";
-			if (sug.getAttribute("data-face") !== face) {
-				sug.setAttribute("data-face", face);
-				sug.textContent = "";
-				if (busy) sug.append(this.spinner());
-				else if (has) sug.append(this.icon("up", "up"), this.el("span", void 0, "Send"));
-				else sug.append(this.icon("spark"), this.el("span", void 0, "Suggest"));
-				sug.setAttribute("aria-label", has ? "send to RizzBot" : "Suggest the next line");
-				sug.title = has ? "send to RizzBot (enter)" : "Suggest the next line";
-			}
-			sug.disabled = busy;
-			this.row2?.classList.toggle("dimmed", busy);
-			if (this.boxErr) {
-				this.boxErr.hidden = !this.boxError;
-				this.boxErr.textContent = this.boxError ?? "";
-			}
-		}
-		place() {
-			const parts = chatParts(this.doc, this.win.location.pathname);
-			if ((parts?.id ?? null) !== this.match) {
-				if (this.cardHost.isConnected) this.cardHost.remove();
-				if (this.boxHost.isConnected) this.boxHost.remove();
-				this.wasCard = this.wasBox = false;
-				this.typing = false;
-				this.footFor = null;
-				if (parts && !this.telling) {
-					this.telling = true;
-					try {
-						this.on.onChat();
-					} finally {
-						this.telling = false;
-					}
-				}
-				return;
-			}
-			const wantCard = !!parts && this.view.card.kind !== "none";
-			const wantBox = !!parts && this.view.box.show;
-			if (this.cardHost.isConnected) this.stuck = atBottom(parts?.scroller ?? null);
-			if (this.boxHost.isConnected) this.typing = this.boxRoot?.activeElement === this.field;
-			const stick = this.wasCard ? this.stuck : atBottom(parts?.scroller ?? null);
-			let moved = false;
-			if (wantBox) {
-				if (parts.row.previousSibling !== this.boxHost) {
-					if (this.boxFor !== parts.id && this.dockWrap) {
-						const wrap = this.dockWrap;
-						wrap.classList.remove("enter");
-						wrap.offsetWidth;
-						wrap.classList.add("enter");
-						this.win.setTimeout(() => wrap.classList.remove("enter"), 420);
-						if (stick) this.holdFoot(parts.id, 300);
-					}
-					this.boxFor = parts.id;
-					parts.row.before(this.boxHost);
-					moved = true;
-					this.grow();
-					const active = this.doc.activeElement;
-					if (this.typing && (!active || active === this.doc.body)) this.field?.focus();
-				}
-			} else {
-				if (this.boxHost.isConnected) this.boxHost.remove();
-				this.boxFor = null;
-			}
-			const going = this.view.card.kind === "drafts" && !!this.view.card.sending;
-			const held = !!parts && this.footFor === parts.id && going;
-			const foot = !!parts && (!parts.log || held);
-			if (!parts || parts.log) this.listless = null;
-			if (wantCard && foot && this.footFor !== parts.id && !this.footNow(parts.id)) {
-				if (this.cardHost.isConnected) this.cardHost.remove();
-			} else if (wantCard) {
-				if (this.cardWrap.getAttribute("data-foot") !== (foot ? "1" : "0")) this.cardWrap.setAttribute("data-foot", foot ? "1" : "0");
-				if (!foot) {
-					this.footFor = null;
-					if (parts.log.nextSibling !== this.cardHost) {
-						parts.log.after(this.cardHost);
-						moved = true;
-						const first = this.cardPlacedFor !== parts.id;
-						this.cardPlacedFor = parts.id;
-						if (stick || first && this.win.performance.now() - this.matchSince < JUST_OPENED_MS) this.holdFoot(parts.id, 300);
-					}
-				} else {
-					this.footFor = parts.id;
-					const before = wantBox ? this.boxHost : parts.row;
-					if (before.previousSibling !== this.cardHost) {
-						before.before(this.cardHost);
-						moved = true;
-					}
-				}
-			} else {
-				if (this.cardHost.isConnected) this.cardHost.remove();
-				this.footFor = null;
-			}
-			if (moved) this.measure();
-			if (moved && this.cardHost.isConnected) this.entranceOver();
-			if (moved && stick && parts?.scroller) parts.scroller.scrollTop = parts.scroller.scrollHeight;
-			this.wasCard = this.cardHost.isConnected;
-			this.wasBox = this.boxHost.isConnected;
-		}
-		telling = false;
-		entranceOver() {
-			const block = this.cardWrap.querySelector(".block.enter");
-			if (block) this.win.setTimeout(() => block.classList.remove("enter"), 420);
-		}
-		footNow(id) {
-			if (this.hasMessages === false) return true;
-			const now = this.win.performance.now();
-			if (this.listless?.id !== id) this.listless = {
-				id,
-				since: now
-			};
-			return now - this.listless.since >= (this.hasMessages ? inchatTiming.footKnownMs : inchatTiming.footMs);
-		}
-		holdFoot(match, ms) {
-			const until = this.win.performance.now() + ms;
-			const foot = () => {
-				const p = chatParts(this.doc, this.win.location.pathname);
-				if (p?.id === match && p.scroller) p.scroller.scrollTop = p.scroller.scrollHeight;
-				return this.win.performance.now() < until;
-			};
-			const frame = () => {
-				if (foot()) this.win.requestAnimationFrame(frame);
-			};
-			this.win.requestAnimationFrame(frame);
-			this.win.setTimeout(foot, ms + 20);
-		}
-		watch() {
-			if (this.watching) return;
-			this.watching = true;
-			this.field?.addEventListener("focus", () => this.typing = true);
-			let queued = false;
-			const obs = new this.win.MutationObserver(() => {
-				if (queued) return;
-				queued = true;
-				this.win.setTimeout(() => {
-					queued = false;
-					this.place();
-				}, 0);
-			});
-			const root = this.doc.body ?? this.doc.documentElement;
-			obs.observe(root, {
-				childList: true,
-				subtree: true
-			});
-			this.win.setInterval(() => {
-				this.place();
-				this.measure();
-			}, inchatTiming.clockMs);
-			this.win.addEventListener("resize", () => this.measure());
-			this.place();
-		}
-		mounted() {
-			return {
-				card: this.wasCard && this.cardHost.isConnected,
-				box: this.wasBox && this.boxHost.isConnected
-			};
-		}
-	};
-	function stageWords(stage) {
-		const t = (stage ?? "").trim();
-		if (!t || /^drafting( replies)?$/i.test(t)) return "Drafting replies";
-		return t.charAt(0).toUpperCase() + t.slice(1);
-	}
-	function workedWords(seconds) {
-		if (!seconds || seconds < 1) return "Why these";
-		if (seconds < 60) return `Worked for ${seconds}s`;
-		const m = Math.floor(seconds / 60);
-		return seconds % 60 ? `Worked for ${m}m ${seconds % 60}s` : `Worked for ${m}m`;
 	}
 	var ROW = /^\/app\/messages\/([0-9a-f]{48})\/?$/;
 	function matchOfLink(a, base) {
@@ -7448,8 +8989,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		showMs: 4e3,
 		confirmMs: 2e4,
 		gapMs: 100,
-		dryMs: 700,
-		clearMs: 1e3,
 		pollMs: 40
 	};
 	var sleep = (win, ms) => new Promise((r) => win.setTimeout(r, ms));
@@ -7469,7 +9008,16 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		field.dispatchEvent(new win.Event("input", { bubbles: true }));
 	}
 	var same = (a, b) => a.normalize("NFC").replace(/\s+/g, " ").trim() === b.normalize("NFC").replace(/\s+/g, " ").trim();
-	async function sendBubbles(deps, bubbles, onStep, opts = {}) {
+	async function sendBubbles(deps, bubbles, onStep) {
+		const caret = caretOutOf(deps.doc, () => chatParts(deps.doc, deps.win.location.pathname)?.field ?? null);
+		try {
+			return await sendLine(deps, bubbles, onStep, caret.out);
+		} finally {
+			caret.out();
+			caret.end();
+		}
+	}
+	async function sendLine(deps, bubbles, onStep, caretOut) {
 		const { doc, win } = deps;
 		const parts = () => chatParts(doc, win.location.pathname);
 		const first = parts();
@@ -7481,10 +9029,15 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		};
 		const of = bubbles.length;
 		const went = (n) => n ? `${n} of ${of} went out.` : "Nothing was sent.";
+		const here = (p) => !!p && p.id === first.id;
 		const takeBack = (text) => {
 			const p = parts();
-			if (p && p.field.value.includes(text)) typeInto(win, p.field, "");
+			if (!here(p) || !p.field.value) return true;
+			if (p.field.value !== text) return false;
+			typeInto(win, p.field, "");
+			return p.field.value === "";
 		};
+		const stillThere = " The words are still in Tinder's field: delete them yourself.";
 		for (let i = 0; i < of; i++) {
 			const text = bubbles[i].trim();
 			const stopped = (why, unsure = false) => ({
@@ -7494,7 +9047,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				why
 			});
 			const t = parts();
-			if (!t || t.id !== first.id) return stopped(`You left her chat. ${went(i)}`);
+			if (!here(t)) return stopped(`You left her chat. ${went(i)}`);
 			if (t.field.value) return stopped(`Tinder's message field has your own text in it. Send or clear it first. ${went(i)}`);
 			onStep({
 				n: i + 1,
@@ -7506,26 +9059,15 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			typeInto(win, t.field, text);
 			if (!await until(win, () => {
 				const p = parts();
-				return !!p && p.id === first.id && p.field.value === text && !p.send.disabled;
+				return here(p) && p.field.value === text && !p.send.disabled;
 			}, sendTiming.typeMs)) {
-				takeBack(text);
-				return stopped(`Tinder did not take the text. ${went(i)}`);
-			}
-			if (opts.dry) {
-				await sleep(win, sendTiming.dryMs);
-				takeBack(text);
-				if (!await until(win, () => parts()?.field.value === "", sendTiming.clearMs)) return stopped("Dry run: Tinder's field could not be cleared. Clear it yourself before you do anything else.");
-				onStep({
-					n: i + 1,
-					of,
-					phase: "sent"
-				});
-				continue;
+				const out = takeBack(text);
+				return stopped(`Tinder did not take the text. ${went(i)}${out ? "" : stillThere}`);
 			}
 			const ready = parts();
-			if (!ready || ready.id !== first.id || ready.field.value !== text || ready.send.disabled) {
-				takeBack(text);
-				return stopped(`Tinder's chat changed while the message was being typed. ${went(i)}`);
+			if (!here(ready) || ready.field.value !== text || ready.send.disabled) {
+				const out = takeBack(text);
+				return stopped(`Tinder's chat changed while the message was being typed. ${went(i)}${out ? "" : stillThere}`);
 			}
 			ready.send.click();
 			onStep({
@@ -7537,15 +9079,16 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (!await until(win, () => {
 				if (answered()) return true;
 				const p = parts();
-				return !!p && p.id === first.id && (p.field.value === "" || ownBubbles(p.list, text) > shownBefore);
+				return here(p) && (p.field.value === "" || ownBubbles(p.list, text) > shownBefore);
 			}, sendTiming.showMs)) {
 				const p = parts();
-				if (p && p.id === first.id && p.field.value === text) {
-					takeBack(text);
-					return stopped(`Tinder did not send it. ${went(i)}`);
+				if (here(p) && p.field.value === text) {
+					const out = takeBack(text);
+					return stopped(`Tinder did not send it. ${went(i)}${out ? "" : stillThere}`);
 				}
 				return stopped(`Message ${i + 1} of ${of} may have gone out: Tinder did not confirm it. Check the chat before you send anything else.`, true);
 			}
+			caretOut();
 			if (!await until(win, answered, sendTiming.confirmMs)) return stopped(`Message ${i + 1} of ${of} may have gone out: Tinder did not confirm it. Check the chat before you send anything else.`, true);
 			onStep({
 				n: i + 1,
@@ -7554,86 +9097,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			});
 			if (i < of - 1) await sleep(win, sendTiming.gapMs);
 		}
-		return {
-			ok: true,
-			dry: opts.dry === true
-		};
-	}
-	var NOTHING = {
-		card: { kind: "none" },
-		box: {
-			show: false,
-			busy: false
-		}
-	};
-	function inChatView(s) {
-		switch (s.offer.kind) {
-			case "connect": return {
-				card: { kind: "connect" },
-				box: {
-					show: false,
-					busy: false
-				}
-			};
-			case "import": return {
-				card: {
-					kind: "import",
-					name: s.offer.name
-				},
-				box: {
-					show: false,
-					busy: false
-				}
-			};
-			case "importing": return {
-				card: {
-					kind: "importing",
-					name: s.offer.name
-				},
-				box: {
-					show: false,
-					busy: false
-				}
-			};
-			case "in": break;
-			default: return NOTHING;
-		}
-		const box = {
-			show: true,
-			busy: s.drafting || !!s.sending
-		};
-		if (s.sending && s.shown) return {
-			card: {
-				kind: "drafts",
-				drafts: s.shown,
-				sending: s.sending,
-				working: null,
-				moved: null
-			},
-			box
-		};
-		const d = s.behind ? null : s.answer?.drafts ?? null;
-		if (d && d.id !== s.staleSet) return {
-			card: {
-				kind: "drafts",
-				drafts: d,
-				sending: null,
-				working: s.drafting ? s.answer?.job?.stage ?? "drafting" : null,
-				moved: s.moved
-			},
-			box
-		};
-		if (s.drafting) return {
-			card: {
-				kind: "drafting",
-				stage: s.answer?.job?.stage ?? null
-			},
-			box
-		};
-		return {
-			card: { kind: "none" },
-			box
-		};
+		return { ok: true };
 	}
 	var tinder_exports = __exportAll({
 		SYNC_CHUNK: () => SYNC_CHUNK,
@@ -7643,7 +9107,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		timing: () => timing
 	});
 	var LEVELS_KEY = "tinder.levels";
-	var DRY_KEY = "tinder.dryRun";
+	var STALE_KEY = "tinder.staleSets";
 	var URL_POLL_MS = 150;
 	var behindTiming = { maxMs: 45e3 };
 	var timing = {
@@ -7687,7 +9151,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		const badgeAt = new Map();
 		const drawn = new Map();
 		let sending = null;
-		const stale = new Map();
+		const stale = staleSets(host, STALE_KEY);
 		const seenSends = new Map();
 		const behind = new Map();
 		const landed = new WeakMap();
@@ -7724,7 +9188,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				const slug = open ? badges.get(open)?.slug : null;
 				if (slug) host.openTab(girlUrl(createApi(host).origin, slug));
 			}
-		}, levelOf(boxOf));
+		}, levelOf(boxOf), chatPage(doc, win));
 		let syncing = false;
 		let syncTimer = null;
 		let lastSync = 0;
@@ -7807,7 +9271,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 						if (b.ev.history) historyAt.set(b.id, Date.now());
 						const lag = behind.get(b.id);
 						if (lag && lag.synced === null && b.version >= lag.version) {
-							lag.synced = Date.now();
+							lag.synced = drafts.moment();
 							drafts.refresh(b.id, { tinder_match: b.id }, true);
 						}
 						const badge = readBadge(r.badges?.[b.id]);
@@ -7876,7 +9340,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				lines: a.drafts.lines.length,
 				hold: a.drafts.hold?.kind ?? null
 			} : null;
-			return ready && stale.get(id) !== ready.id ? ready : null;
+			return ready && stale.of(id) !== ready.id ? ready : null;
 		}
 		function movedOf(id) {
 			const a = drafts.get(id);
@@ -8036,11 +9500,12 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 						version: capture.matchVersion(open),
 						synced: null
 					});
-					if (answer?.drafts) stale.set(open, answer.drafts.id);
+					if (answer?.drafts) stale.add(open, answer.drafts.id);
 				}
 				const b = behind.get(open);
 				if (b) {
-					if (b.synced !== null && !!answer && answer !== b.had && (landed.get(answer) ?? 0) >= b.synced || Date.now() - b.since > behindTiming.maxMs) behind.delete(open);
+					const asked = answer ? drafts.askedAt(answer) : null;
+					if (b.synced !== null && !!answer && answer !== b.had && asked !== null && asked > b.synced || Date.now() - b.since > behindTiming.maxMs) behind.delete(open);
 				}
 			}
 			const mine = sending && sending.match === open ? sending : null;
@@ -8055,9 +9520,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					of: mine.of
 				} : null,
 				shown: mine ? mine.set : null,
-				staleSet: open ? stale.get(open) ?? null : null,
-				behind: !!open && behind.has(open),
-				moved: open ? movedOf(open) : null
+				staleSet: open ? stale.of(open) : null,
+				behind: !!open && behind.has(open)
 			}), {
 				card: note && note.set === answer?.drafts?.id ? note.text : null,
 				box: open ? boxError.get(open) ?? null : null
@@ -8106,6 +9570,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const open = matchFromPath(win.location.pathname);
 			const answer = open ? drafts.get(open) : void 0;
 			if (!open || !answer?.girl || !answer.drafts || answer.drafts.id !== setId) return;
+			if (stale.of(open) === setId) return;
 			if (sending) {
 				if (sending.match !== open) {
 					cardError.set(open, {
@@ -8120,7 +9585,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const girl = answer.girl;
 			const bubbles = bubblesOf(line.text);
 			if (!bubbles.length) return;
-			const dry = host.get(DRY_KEY, false) === true;
 			cardError.delete(open);
 			boxError.delete(open);
 			const going = {
@@ -8131,6 +9595,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				of: bubbles.length
 			};
 			sending = going;
+			const prev = stale.of(open);
 			let r;
 			try {
 				refresh();
@@ -8140,9 +9605,10 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					answered: (id) => capture.sentCount(id),
 					answersSince: (id, from) => capture.sendsSince(id, from)
 				}, bubbles, (step) => {
+					if (step.phase === "sending" && step.n === 1) stale.add(open, set.id);
 					going.done = step.phase === "sent" ? step.n : step.n - 1;
 					refresh();
-				}, { dry });
+				});
 			} catch {
 				r = {
 					ok: false,
@@ -8153,15 +9619,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			} finally {
 				sending = null;
 			}
-			if (r.ok && r.dry) {
-				cardError.set(open, {
-					set: set.id,
-					text: "Dry run: the line was typed into Tinder's field and cleared. Nothing was sent."
-				});
-				return refresh();
-			}
 			if (r.ok) {
-				stale.set(open, set.id);
+				stale.add(open, set.id);
 				refresh();
 				try {
 					await sendDraft(createApi(host), girl.slug, set, line, "tinder");
@@ -8171,13 +9630,16 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				return;
 			}
 			if (r.sent > 0 || r.unsure) {
-				stale.set(open, set.id);
+				stale.add(open, set.id);
 				boxError.set(open, r.why);
 				scheduleSync(0);
-			} else cardError.set(open, {
-				set: set.id,
-				text: r.why
-			});
+			} else {
+				if (stale.of(open) === set.id && !behind.has(open)) stale.put(open, prev);
+				cardError.set(open, {
+					set: set.id,
+					text: r.why
+				});
+			}
 			refresh();
 		}
 		function follow() {
@@ -8403,15 +9865,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			}
 			drawRings();
 		}
-		let dryMenu = null;
-		const drawDryMenu = () => {
-			if (dryMenu !== null) host.unmenu(dryMenu);
-			const on = host.get(DRY_KEY, false) === true;
-			dryMenu = host.menu(on ? "Tinder Send: dry run is ON (types, does not send). Press to switch off" : "Tinder Send: dry run is off. Press to switch on", () => {
-				host.set(DRY_KEY, !on);
-				drawDryMenu();
-			});
-		};
 		let seenHref = win.location.href;
 		function chatChanged() {
 			if (win.location.href === seenHref) return;
@@ -8436,7 +9889,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		const onReady = () => {
 			marks.watch();
 			inchat.watch();
-			drawDryMenu();
 			refresh();
 			onUrlChange(win, chatChanged, URL_POLL_MS);
 			win.setTimeout(refresh, timing.graceMs + 100);
