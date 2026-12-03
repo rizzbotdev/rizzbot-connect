@@ -40,9 +40,9 @@ What it does on Instagram: it reads what Instagram's own page loads (her profile
 ## Tinder
 
 - **Every chat and match** gets a ring round her photo that follows her in RizzBot:
-  - **Quiet** when there is nothing to do: a thin line when RizzBot has every message; grey dashes with a plus when she is not in RizzBot (press the plus to import her); a line with its last part in dashes when Tinder has messages RizzBot does not (open her chat to sync it).
+  - **Quiet** when there is nothing to do: a thin line when RizzBot has every message; grey dashes with a plus when she is not in RizzBot (press the plus to import her); a line with its last part in dashes when Tinder has messages RizzBot does not (open her chat to sync it); the same thin line with a small grey clock, pause or heart when RizzBot's call is that the best move is no message (**Don't text yet**, **Don't reply**, **Just heart her message**). Her chat says why.
   - **Turning** while RizzBot works on her: a draft being written, an import, a line going out.
-  - **A colour and a small badge** only when something is yours: how many drafts wait for you, RizzBot's call when the best move is no message, an eye when her chat waits for your review (press it), a red mark when something stopped.
+  - **A colour and a small badge** only when something is yours: how many drafts wait for you, an eye when her chat waits for your review (press it), a red mark when something stopped.
   - **A small dot** means her message is waiting for you: press it and RizzBot drafts a reply without you opening her chat.
   - **A chat you moved to another app** in RizzBot (Instagram, WhatsApp, a number) asks nothing of you here: the thin line, with no dot and no drafts count, whatever her last Tinder message was. Inside her chat nothing changes.
 - **Opening a chat** syncs it by itself when RizzBot can prove which messages are new. A new message of hers gets its drafts once it is a minute old, as above.
