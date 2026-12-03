@@ -19,6 +19,8 @@ When she is in RizzBot, two things sit inside her chat:
 
 **Send** on a draft sends it for you: each bubble is typed into the app's own field and the app's own Send is pressed, one after the other, each only once the app has confirmed the one before. Then RizzBot records the line and syncs the chat. If the app never confirms a message, the box says it may have gone out: check the chat. Every draft has its Send, whichever app RizzBot has her chat on.
 
+**When drafts are written.** Press **Suggest**, or send RizzBot a message, and it drafts at once. By itself, RizzBot drafts only once her newest message is a minute old: she may still be typing, so each new message of hers starts the minute again. A new message of hers also stops a draft that is being written for the chat before it. While a draft is being written the card says so, with **Stop** at the end of that line.
+
 **What you type to RizzBot never goes to her.**
 
 - Keys you type in RizzBot's box stay there. Enter in the box sends your words to RizzBot, never to her.
@@ -43,10 +45,11 @@ What it does on Instagram: it reads what Instagram's own page loads (her profile
   - **A colour and a small badge** only when something is yours: how many drafts wait for you, RizzBot's call when the best move is no message, an eye when her chat waits for your review (press it), a red mark when something stopped.
   - **A small dot** means her message is waiting for you: press it and RizzBot drafts a reply without you opening her chat.
   - **A chat you moved to another app** in RizzBot (Instagram, WhatsApp, a number) asks nothing of you here: the thin line, with no dot and no drafts count, whatever her last Tinder message was. Inside her chat nothing changes.
-- **Opening a chat** syncs it by itself when RizzBot can prove which messages are new. Nothing is drafted and nothing is spent.
-- **Import:** open her chat and press **Import** in the row above Tinder's message field.
+- **Opening a chat** syncs it by itself when RizzBot can prove which messages are new. A new message of hers gets its drafts once it is a minute old, as above.
+- **Import:** open her chat and press **Import** in the row above Tinder's message field. Import always brings her whole profile. If Tinder has not loaded it yet (in a narrow window Tinder shows her chat with no profile beside it), the press opens her profile for a moment, reads it and steps back to her chat. If her profile cannot be read, nothing is imported and a card says so.
+- **Re-import her profile**, in the answer level menu of RizzBot's box, brings a girl who is already in RizzBot in again with her whole profile.
 
-What it does on Tinder: it reads what Tinder's own page already loaded. It never sends Tinder a request of its own and never touches your Tinder login. It presses one thing of Tinder's, its Send button, and only when you press Send on a draft.
+What it does on Tinder: it reads what Tinder's own page already loaded. It never sends Tinder a request of its own and never touches your Tinder login. It presses two things of Tinder's, each only when you pressed a button of RizzBot's: its Send button when you press Send on a draft, and its own link to her profile when you press Import or Re-import her profile.
 
 ## Where your data goes
 
