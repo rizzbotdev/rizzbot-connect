@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.28.0
+// @version      1.28.1
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -8698,31 +8698,39 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		};
 		if (f.ready && !f.behind && !f.moved) {
 			const call = f.ready.hold ? HOLD[f.ready.hold] : null;
-			if (call) return quiet({
-				label: call.label,
-				tone: "rose",
-				title: "RizzBot's call. Open her chat to see why.",
-				ring: {
-					line: "rose",
-					badge: {
-						kind: "icon",
-						icon: call.icon,
-						tone: "rose"
+			if (call) return {
+				spec: {
+					label: call.label,
+					tone: "muted",
+					title: "RizzBot's call. Open her chat to see why.",
+					ring: {
+						line: "synced",
+						badge: {
+							kind: "icon",
+							icon: call.icon,
+							tone: "ghost"
+						}
 					}
-				}
-			});
-			return quiet({
-				label: `${capital(plural(f.ready.lines, "draft"))} ready`,
-				tone: "rose",
-				title: "Open her chat to see them.",
-				ring: {
-					line: "rose",
-					badge: {
-						kind: "count",
-						n: f.ready.lines
+				},
+				action: null,
+				ready: true
+			};
+			return {
+				spec: {
+					label: `${capital(plural(f.ready.lines, "draft"))} ready`,
+					tone: "rose",
+					title: "Open her chat to see them.",
+					ring: {
+						line: "rose",
+						badge: {
+							kind: "count",
+							n: f.ready.lines
+						}
 					}
-				}
-			});
+				},
+				action: null,
+				ready: true
+			};
 		}
 		if (look === "other") return quiet({
 			label: "Working",
@@ -8778,7 +8786,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		});
 	}
 	function asksForReply(r) {
-		return !!r && (r.action === "suggest" || r.spec.ring?.line === "rose");
+		return !!r && (r.action === "suggest" || r.ready === true);
 	}
 	function girlUrl(origin, slug, review = false) {
 		return `${origin}/chats/${encodeURIComponent(slug)}${review ? "?review=tinder" : ""}`;
