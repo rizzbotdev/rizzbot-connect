@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.27.0
+// @version      1.28.0
 // @author       rizzbotdev
-// @description  Bring girls into RizzBot from the sites you use in your browser. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
+// @description  Bring girls into RizzBot from the sites you use in your browser. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
 // @icon         https://rizzbotproject.vercel.app/icon.png
 // @homepageURL  https://github.com/rizzbotdev/rizzbot-connect
@@ -467,11 +467,11 @@
 		id: "tinder",
 		name: "Tinder",
 		matches: ["https://tinder.com/*"],
-		description: "Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.",
+		description: "Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.",
 		storage: "tinder.",
 		network: ["hook.ts"],
 		requests: "none",
-		presses: ["send.ts"],
+		presses: ["send.ts", "profile.ts"],
 		testUrls: ["https://tinder.com/app/messages/5f00000000000000000000a15f00000000000000000000b2"]
 	};
 	var CHESS_ICON = {
@@ -1760,6 +1760,14 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			...setId ? { suggestion_id: setId } : {}
 		}, 3e4));
 	}
+	async function stopDraft(api, who) {
+		try {
+			return (await api.call("POST", "/api/connect/stop", whoBody(who), 3e4)).stopped === true;
+		} catch (e) {
+			if (e instanceof ApiError && e.status === 404) throw new ApiError("She is not in RizzBot any more, so there is nothing to stop.", 404, e.body);
+			throw e;
+		}
+	}
 	async function fetchDrafts(api, who) {
 		return readDrafts(await api.call("GET", draftsPath(who), void 0, 2e4));
 	}
@@ -1835,16 +1843,62 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			const had = this.answers.get(key);
 			this.expecting.set(key, {
 				before: had ? had.answer.drafts?.id ?? null : this.forgotten.get(key) ?? null,
-				at: Date.now()
+				at: Date.now(),
+				from: this.moment(),
+				seen: false
 			});
 			this.draftSince.delete(key);
 			this.refresh(key, who, true);
 		}
-		forget(key, who) {
+		runOver(key, who, why) {
+			const e = this.expecting.get(key);
+			if (e && (e.seen || Date.now() - e.at >= draftTiming.graceMs || why !== "other")) {
+				e.seen = true;
+				e.from = this.moment();
+			}
+			this.refresh(key, who, true);
+		}
+		expectedSince(key) {
+			return this.expecting.get(key)?.at ?? null;
+		}
+		forget(key, who, hers) {
 			const had = this.answers.get(key);
 			if (had) this.forgotten.set(key, had.answer.drafts?.id ?? null);
 			this.answers.delete(key);
-			this.refresh(key, who, true);
+			if (had?.answer.drafting && !this.expecting.has(key)) this.expecting.set(key, {
+				before: had.answer.drafts?.id ?? null,
+				at: Date.now(),
+				from: 0,
+				seen: true
+			});
+			this.runOver(key, who, hers ? "her" : "other");
+		}
+		look(key, who) {
+			if (!this.api().connected()) return Promise.resolve(null);
+			const from = this.moment();
+			return new Promise((done) => {
+				this.waiting.push({
+					key,
+					from,
+					done
+				});
+				this.refresh(key, who, true);
+			});
+		}
+		waiting = [];
+		answerLooks(key, asked, answer) {
+			for (let i = this.waiting.length - 1; i >= 0; i--) {
+				const w = this.waiting[i];
+				if (w.key !== key || asked < w.from) continue;
+				this.waiting.splice(i, 1);
+				w.done(answer);
+			}
+		}
+		heard(key, answer, asked) {
+			const e = this.expecting.get(key);
+			if (!e || asked < e.from) return;
+			if (answer.drafting) e.seen = true;
+			else if (e.seen) this.expecting.delete(key);
 		}
 		expected(key) {
 			const e = this.expecting.get(key);
@@ -1889,8 +1943,10 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 					answer,
 					who
 				});
+				this.heard(key, answer, asked);
 				if (JSON.stringify(answer) !== before || this.drafting(key) !== was) this.onChange();
 				this.follow(key, answer, who);
+				this.answerLooks(key, asked, answer);
 			}).catch(() => {
 				this.follow(key, had?.answer ?? {
 					girl: null,
@@ -1900,6 +1956,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 					app: null,
 					job: null
 				}, who);
+				this.answerLooks(key, asked, null);
 			}).finally(() => {
 				this.inFlight.delete(key);
 				const next = this.queued.get(key);
@@ -1933,6 +1990,58 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			}, wait));
 		}
 	};
+	var quietTiming = {
+		quietMs: 6e4,
+		slackMs: 3e3,
+		againMs: [1e4, 3e4],
+		soonMs: 1e3
+	};
+	var QuietLook = class {
+		win;
+		now;
+		due = new Map();
+		gen = 0;
+		constructor(win, now = () => Date.now()) {
+			this.win = win;
+			this.now = now;
+		}
+		her(key, at, look) {
+			this.cancel(key);
+			const now = this.now();
+			const wait = (at !== null && Number.isFinite(at) ? Math.min(at, now) : now) + quietTiming.quietMs + quietTiming.slackMs - now;
+			if (wait < quietTiming.soonMs) return;
+			this.arm(key, ++this.gen, wait, 0, look);
+		}
+		arm(key, gen, wait, tries, look) {
+			const entry = {
+				gen,
+				timer: null
+			};
+			this.due.set(key, entry);
+			entry.timer = this.win.setTimeout(async () => {
+				entry.timer = null;
+				let again = false;
+				try {
+					again = await look();
+				} catch {
+					again = false;
+				}
+				if (this.due.get(key)?.gen !== gen) return;
+				this.due.delete(key);
+				const next = quietTiming.againMs[tries];
+				if (again && next !== void 0) this.arm(key, gen, next, tries + 1, look);
+			}, wait);
+		}
+		cancel(key) {
+			const d = this.due.get(key);
+			if (!d) return;
+			if (d.timer !== null) this.win.clearTimeout(d.timer);
+			this.due.delete(key);
+		}
+	};
+	function stillQuiet(a) {
+		return a === null || !!a.girl && !a.drafting && !a.drafts && a.lastFrom === "her";
+	}
 	var DraftsDrop = class {
 		o;
 		open = null;
@@ -3834,7 +3943,8 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		telescope: svg("<path d=\"m10.065 12.493-6.18 1.318a.934.934 0 0 1-1.108-.702l-.537-2.15a1.07 1.07 0 0 1 .691-1.265l13.504-4.44\"/><path d=\"m13.56 11.747 4.332-.924\"/><path d=\"m16 21-3.105-6.21\"/><path d=\"M16.485 5.94a2 2 0 0 1 1.455-2.425l1.09-.272a1 1 0 0 1 1.212.727l1.515 6.06a1 1 0 0 1-.727 1.213l-1.09.272a2 2 0 0 1-2.425-1.455z\"/><path d=\"m6.158 8.633 1.114 4.456\"/><path d=\"m8 21 3.105-6.21\"/><circle cx=\"12\" cy=\"13\" r=\"2\"/>"),
 		noReply: svg("<path d=\"M20.5 14.9A9 9 0 0 0 9.1 3.5\"/><path d=\"m2 2 20 20\"/><path d=\"M5.6 5.6C3 8.3 2.2 12.5 4 16l-2 6 6-2c3.4 1.8 7.6 1.1 10.3-1.7\"/>"),
 		heart: svg("<path d=\"M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z\"/>", "currentColor"),
-		clock: svg("<circle cx=\"12\" cy=\"12\" r=\"10\"/><polyline points=\"12 6 12 12 16 14\"/>")
+		clock: svg("<circle cx=\"12\" cy=\"12\" r=\"10\"/><polyline points=\"12 6 12 12 16 14\"/>"),
+		retry: svg("<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/><path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/><path d=\"M8 16H3v5\"/>")
 	};
 	var CSS$1 = `
 :host { all: initial; display: block; }
@@ -3962,14 +4072,21 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .hold .call { max-width: 92%; border-radius: 16px 16px 2px 16px; border: 1px dashed; padding: 5px 12px; font: 12.5px/1.625 var(--round); }
 .hold .because { max-width: 100%; text-align: right; font-size: 11.5px; line-height: 1.4; color: hsl(240 6% 66%); }
 .err { margin: 0; padding: 6px 8px 2px; font-size: 12px; line-height: 1.4; color: #f87171; text-align: right; }
-/* a row in the card's place: Connect, Import */
-.lone { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; padding: 4px 4px 0; }
+/* a row in the card's place: Connect, Import. As tall with a spinner and words as with its button, so the row
+   does not jump when a press turns it into one that works */
+.lone { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; padding: 4px 4px 0; min-height: 36px; }
 .state-line { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #d6d6dc; }
 .cta { display: inline-flex; height: 32px; align-items: center; gap: 6px; border: 0; border-radius: 8px; background: hsl(350 89% 60%); color: #fff; padding: 0 12px; font-size: 13px; font-weight: 600; }
 .cta:hover { background: hsl(350 89% 55%); }
 /* a run going: the words, and her page's sweep under them (.job-sweep) */
 .working { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; padding: 4px 4px 0; }
 .working .what { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #d6d6dc; }
+/* Stop, at the end of a line that says a draft is being written: no taller than the line's words, and as wide
+   while its stop is on the way (a spinner) as with its word, so neither the line's height nor its words move */
+.stop { display: inline-grid; place-items: center; flex: none; width: 46px; height: 18px; padding: 0; border: 1px solid rgb(255 255 255 / .14); border-radius: 6px; background: none; font-size: 11.5px; font-weight: 600; line-height: 1; color: hsl(240 6% 66%); transition: color .15s, border-color .15s, background .15s; }
+.stop:hover { color: hsl(220 14% 93%); border-color: rgb(255 255 255 / .28); background: rgb(255 255 255 / .05); }
+.stop[disabled], .stop[disabled]:hover { cursor: default; color: hsl(240 6% 66%); border-color: rgb(255 255 255 / .14); background: none; }
+.stop .spin { width: 12px; height: 12px; }
 .track { width: 220px; max-width: 100%; height: 3px; border-radius: 999px; background: rgb(255 255 255 / .07); overflow: hidden; }
 .sweep { height: 100%; width: 40%; border-radius: 999px; background: hsl(350 89% 60% / .8); animation: rzsweep 1.7s ease-in-out infinite; }
 @keyframes rzsweep { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
@@ -4007,11 +4124,15 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .menu[data-open="1"] { display: flex; }
 .menu button { display: flex; align-items: flex-start; gap: 10px; border: 0; background: none; border-radius: 6px; padding: 8px; text-align: left; color: hsl(220 14% 93%); }
 .menu button:hover { background: hsl(240 6% 15%); }
+/* a row that has to wait (Re-import while a run goes or a line goes out): the same row, dimmed, nothing moves */
+.menu button[disabled] { opacity: .45; cursor: default; }
+.menu button[disabled]:hover { background: none; }
 .menu .words { flex: 1; min-width: 0; }
 .menu b { display: block; font-size: 14px; font-weight: 400; }
 .menu small { display: block; font-size: 12px; line-height: 1.375; color: hsl(240 6% 66%); }
 .menu svg { margin-top: 2px; color: hsl(240 6% 66%); }
 .menu .tick svg { color: hsl(220 14% 93%); }
+.menu .sep { flex: none; height: 1px; margin: 4px 0; background: hsl(240 6% 15%); }
 .sug { display: flex; height: 32px; min-width: 100px; flex: none; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 8px; background: hsl(350 89% 60%); padding: 0 12px; font-size: 13px; font-weight: 600; color: #fff; transition: background .15s; }
 .sug:hover { background: hsl(350 89% 60% / .9); }
 .sug[disabled] { opacity: .5; pointer-events: none; }
@@ -4034,7 +4155,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			card: { kind: "none" },
 			box: {
 				show: false,
-				busy: false
+				busy: false,
+				reimportWaits: true
 			}
 		};
 		cardKey = "";
@@ -4299,6 +4421,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				const w = this.el("div", "working");
 				const what = this.el("div", "what");
 				what.append(this.spinner(), this.doc.createTextNode(stageWords(v.stage)));
+				const stop = this.stopButton(v.stopping);
+				if (stop) what.append(stop);
 				const track = this.el("div", "track");
 				track.append(this.el("div", "sweep"));
 				w.append(what, track);
@@ -4334,6 +4458,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const sideEl = () => {
 				const s = this.el("span", "side");
 				s.append(this.spinner(), this.doc.createTextNode(side));
+				const stop = !v.sending && v.working ? this.stopButton(v.stopping) : null;
+				if (stop) s.append(stop);
 				return s;
 			};
 			if (d.ask) {
@@ -4370,6 +4496,19 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (this.cardError) card.append(this.el("p", "err", this.cardError));
 			block.append(card);
 			return block;
+		}
+		stopButton(stopping) {
+			const onStop = this.on.onStop?.bind(this.on);
+			if (!onStop) return null;
+			const b = this.button("stop", stopping ? "stopping the draft" : "stop the draft", () => {
+				if (!b.disabled) onStop();
+			});
+			b.title = stopping ? "Stopping" : "Stop drafting";
+			if (stopping) {
+				b.disabled = true;
+				b.append(this.spinner());
+			} else b.textContent = "Stop";
+			return b;
 		}
 		holdRow(h) {
 			const { icon, tone } = HOLD$1[h.kind];
@@ -4595,7 +4734,25 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				if (l.id === this.level) b.append(this.icon("check", "tick"));
 				this.menu.append(b);
 			}
+			const reimport = this.on.onReimport?.bind(this.on);
+			if (reimport) {
+				const sep = this.el("div", "sep");
+				sep.setAttribute("role", "separator");
+				const b = this.button("", "Re-import her profile", () => {
+					if (b.disabled) return;
+					this.toggleMenu(false);
+					reimport();
+				});
+				b.setAttribute("role", "menuitem");
+				b.disabled = this.view.box.reimportWaits;
+				const words = this.el("span", "words");
+				words.append(this.el("b", void 0, "Re-import her profile"), this.el("small", void 0, "Reads her whole profile again and updates her in RizzBot."));
+				b.append(this.icon("retry"), words);
+				this.menu.append(sep, b);
+				this.reimportItem = b;
+			} else this.reimportItem = null;
 		}
+		reimportItem = null;
 		grow() {
 			const ta = this.field;
 			if (!ta) return false;
@@ -4628,6 +4785,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			}
 			sug.disabled = busy;
 			this.row2?.classList.toggle("dimmed", busy);
+			if (this.reimportItem && this.reimportItem.disabled !== this.view.box.reimportWaits) this.reimportItem.disabled = this.view.box.reimportWaits;
 			const err = this.boxErr;
 			const line = this.boxError ?? this.note;
 			if (!err || err.hidden === !line && err.textContent === (line ?? "")) return false;
@@ -4787,21 +4945,20 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		const m = Math.floor(seconds / 60);
 		return seconds % 60 ? `Worked for ${m}m ${seconds % 60}s` : `Worked for ${m}m`;
 	}
+	var HIDDEN_BOX = {
+		show: false,
+		busy: false,
+		reimportWaits: true
+	};
 	var NOTHING = {
 		card: { kind: "none" },
-		box: {
-			show: false,
-			busy: false
-		}
+		box: HIDDEN_BOX
 	};
 	function inChatView(s) {
 		switch (s.offer.kind) {
 			case "connect": return {
 				card: { kind: "connect" },
-				box: {
-					show: false,
-					busy: false
-				}
+				box: HIDDEN_BOX
 			};
 			case "import": return {
 				card: {
@@ -4810,10 +4967,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					...s.offer.say ? { say: s.offer.say } : {},
 					...s.offer.press ? { press: s.offer.press } : {}
 				},
-				box: {
-					show: false,
-					busy: false
-				}
+				box: HIDDEN_BOX
 			};
 			case "importing": return {
 				card: {
@@ -4821,41 +4975,44 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					name: s.offer.name,
 					...s.offer.say ? { say: s.offer.say } : {}
 				},
-				box: {
-					show: false,
-					busy: false
-				}
+				box: HIDDEN_BOX
 			};
 			case "in": break;
 			default: return NOTHING;
 		}
+		const busy = s.drafting || !!s.sending;
 		const box = {
 			show: true,
-			busy: s.drafting || !!s.sending
+			busy,
+			reimportWaits: busy || s.reimporting
 		};
 		if (s.sending && s.shown) return {
 			card: {
 				kind: "drafts",
 				drafts: s.shown,
 				sending: s.sending,
-				working: null
+				working: null,
+				stopping: false
 			},
 			box
 		};
 		const d = s.behind ? null : s.answer?.drafts ?? null;
+		const stopping = s.drafting && s.stopping;
 		if (d && d.id !== s.staleSet) return {
 			card: {
 				kind: "drafts",
 				drafts: d,
 				sending: null,
-				working: s.drafting ? s.answer?.job?.stage ?? "drafting" : null
+				working: s.drafting ? s.answer?.job?.stage ?? "drafting" : null,
+				stopping
 			},
 			box
 		};
 		if (s.drafting) return {
 			card: {
 				kind: "drafting",
-				stage: s.answer?.job?.stage ?? null
+				stage: s.answer?.job?.stage ?? null,
+				stopping
 			},
 			box
 		};
@@ -4882,7 +5039,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		}
 		return null;
 	}
-	function scrollerOf(doc, win, region) {
+	function scrollerOf$1(doc, win, region) {
 		const kept = found.get(doc);
 		if (kept && region.contains(kept) && reversed(win, kept)) return kept;
 		for (const el of [region, ...Array.from(region.querySelectorAll("div")).slice(0, 12)]) {
@@ -4940,7 +5097,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		const row = field?.closest(COMPOSER) ?? null;
 		if (!field || !row) return null;
 		const region = inColumn(row, MESSAGES);
-		const scroller = region ? scrollerOf(doc, win, region) : null;
+		const scroller = region ? scrollerOf$1(doc, win, region) : null;
 		const blocks = ofPage(ofPage(scroller)[0] ?? null);
 		const log = blocks.find((b) => b.querySelector("[role=\"article\"]")) ?? blocks[0] ?? null;
 		return {
@@ -5047,7 +5204,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		pollMs: 40
 	};
 	var sleep$1 = (win, ms) => new Promise((r) => win.setTimeout(r, ms));
-	async function until$1(win, test, ms) {
+	async function until$2(win, test, ms) {
 		const t0 = win.performance.now();
 		for (;;) {
 			if (test()) return true;
@@ -5124,7 +5281,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			try {
 				emptyField(first.field);
 			} catch {}
-			return until$1(win, () => !first.field.isConnected || fieldText(first.field) === "", sendTiming$1.clearMs);
+			return until$2(win, () => !first.field.isConnected || fieldText(first.field) === "", sendTiming$1.clearMs);
 		};
 		const stillThere = " The words are still in Instagram's field: delete them yourself.";
 		const mayHave = (i) => `Message ${i + 1} of ${of} may have gone out: Instagram did not confirm it. Check the chat before you send anything else.`;
@@ -5160,7 +5317,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				const now = parts();
 				if (!here(now) || fieldText(now.field)) break;
 				if (await typeInto$1(doc, win, now.field, text, tries > 0)) typed = true;
-				taken = await until$1(win, () => {
+				taken = await until$2(win, () => {
 					const p = parts();
 					return here(p) && same$1(fieldText(p.field), text) && !!sendButton(p, before);
 				}, sendTiming$1.typeMs);
@@ -5186,7 +5343,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				phase: "sending"
 			});
 			const answered = () => deps.answers(first.id).some((a) => a.askedAt >= pressedAt - 1 && same$1(a.text, text));
-			if (!await until$1(win, () => {
+			if (!await until$2(win, () => {
 				if (answered()) return true;
 				const p = parts();
 				return here(p) && (fieldText(p.field) === "" || ownBubbles$1(win, p.log, text, her) > shownBefore);
@@ -5199,7 +5356,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				return stopped(mayHave(i), true);
 			}
 			caretOut();
-			if (!await until$1(win, answered, sendTiming$1.confirmMs)) return stopped(mayHave(i), true);
+			if (!await until$2(win, answered, sendTiming$1.confirmMs)) return stopped(mayHave(i), true);
 			onStep({
 				n: i + 1,
 				of,
@@ -5212,6 +5369,10 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 	var LEVELS_KEY$1 = "ig.levels";
 	var STALE_KEY$1 = "ig.staleSets";
 	var behindTiming$1 = { maxMs: 45e3 };
+	var stopTiming$1 = {
+		startWaitMs: 4e4,
+		holdMs: 3e4
+	};
 	var writtenAt = (m) => Date.parse(m.at ?? "");
 	function createChatUi(deps) {
 		const { host, win, dm, drafts } = deps;
@@ -5229,6 +5390,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		const behind = new Map();
 		const saved = new Map();
 		const starting = new Set();
+		const stopping = new Map();
 		const cardError = new Map();
 		const boxError = new Map();
 		const boxText = new Map();
@@ -5273,7 +5435,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				const girl = open ? deps.girl(open) : null;
 				const slug = open ? drafts.get(key(open))?.girl?.slug ?? girl?.slug : null;
 				if (slug) host.openTab(girlUrl$1(createApi(host).origin, slug));
-			}
+			},
+			onStop: () => void runStop()
 		}, levelOf(boxOf), chatPage$1(doc, win, () => openGirl()?.username ?? null, () => {
 			const open = openThread();
 			const th = open ? dm.thread(open) : null;
@@ -5366,10 +5529,13 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const mine = sending && sending.thread === open ? sending : null;
 			const note = open ? cardError.get(open) : void 0;
 			const th = open ? dm.thread(open) : null;
+			const drafting = !!k && o.kind === "in" && (drafts.drafting(k) || starting.has(open));
+			const stopAt = open ? stopping.get(open) : void 0;
+			if (open && stopAt !== void 0 && stopAt > 0 && (!drafting || Date.now() - stopAt > stopTiming$1.holdMs)) stopping.delete(open);
 			inchat.render(inChatView({
 				offer: o,
 				answer,
-				drafting: !!k && o.kind === "in" && (drafts.drafting(k) || starting.has(open)),
+				drafting,
 				sending: mine ? {
 					line: mine.line,
 					done: mine.done,
@@ -5377,7 +5543,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				} : null,
 				shown: mine ? mine.set : null,
 				staleSet: open ? stale.of(open) : null,
-				behind: !!open && behind.has(open)
+				behind: !!open && behind.has(open),
+				stopping: !!open && stopping.has(open),
+				reimporting: false
 			}), {
 				card: note && note.set === answer?.drafts?.id ? note.text : null,
 				box: open ? boxError.get(open) ?? null : null
@@ -5402,6 +5570,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const k = key(open);
 			boxError.delete(open);
 			cardError.delete(open);
+			stopping.delete(open);
 			starting.add(open);
 			refresh();
 			try {
@@ -5417,6 +5586,27 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				boxError.set(open, e instanceof Error ? e.message : "RizzBot could not be reached. Try again.");
 			} finally {
 				starting.delete(open);
+				refresh();
+			}
+		}
+		async function runStop() {
+			const open = openThread();
+			const girl = open ? deps.girl(open) : null;
+			if (!open || !girl || stopping.has(open)) return;
+			const who = whoOf(girl);
+			stopping.set(open, 0);
+			boxError.delete(open);
+			refresh();
+			try {
+				const until = Date.now() + stopTiming$1.startWaitMs;
+				while (starting.has(open) && Date.now() < until) await new Promise((r) => win.setTimeout(r, 150));
+				const stopped = await stopDraft(createApi(host), who);
+				stopping.set(open, Date.now());
+				drafts.runOver(key(open), who, stopped ? "stopped" : "other");
+			} catch (e) {
+				stopping.delete(open);
+				boxError.set(open, e instanceof Error ? e.message : "RizzBot could not be reached. Try again.");
+			} finally {
 				refresh();
 			}
 		}
@@ -5733,6 +5923,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		});
 		let held = false;
 		const drafts = new DraftsWatch(() => createApi(host), () => refresh());
+		const quiet = new QuietLook(win);
 		const dropdown = new DraftsDrop({
 			doc: win.document,
 			api: () => createApi(host),
@@ -6120,9 +6311,17 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				ig_id: chat.her.id,
 				ig_user: chat.her.username
 			};
-			if (answer.added > 0) drafts.forget(`t:${urlId}`, asked);
-			if (answer.drafting) drafts.expect(`t:${urlId}`, asked);
-			else drafts.refresh(`t:${urlId}`, asked, true);
+			const k = `t:${urlId}`;
+			if (answer.added > 0) drafts.forget(k, asked, newest?.from === "her");
+			if (answer.drafting) drafts.expect(k, asked);
+			else drafts.refresh(k, asked, true);
+			if (newest?.from !== "her" || answer.drafting) quiet.cancel(k);
+			else if (answer.added > 0) quiet.her(k, timeOf(newest.at), async () => {
+				const open = threadFromPath(win.location.pathname);
+				const who = host.get(whoKey(urlId), null);
+				if (!open || keyOf(open) !== urlId || who?.id !== chat.her.id || win.document.visibilityState === "hidden") return false;
+				return stillQuiet(await drafts.look(k, asked));
+			});
 			host.del(heldKey(urlId));
 			ui?.synced(urlId, idsIn(chat));
 		}
@@ -6204,10 +6403,13 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				}
 				let answer;
 				try {
-					answer = answerOf(200, await api.call("POST", "/api/girls/instagram-chat", { chat: {
-						...chat,
-						full: false
-					} }, 6e4));
+					answer = answerOf(200, await api.call("POST", "/api/girls/instagram-chat", {
+						chat: {
+							...chat,
+							full: false
+						},
+						...pressed ? {} : { auto: true }
+					}, 6e4));
 				} catch (e) {
 					const refused = e instanceof ApiError ? answerOf(e.status, e.body) : null;
 					const waits = refused ? waitingOf(refused) : null;
@@ -8143,6 +8345,9 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			const p = this.matches.get(matchId)?.personId;
 			return !!p && this.fullProfile.has(p);
 		}
+		personOf(matchId) {
+			return this.matches.get(matchId)?.personId ?? null;
+		}
 		side(r, sender) {
 			if (!sender) return null;
 			if (r.personId) return sender === r.personId ? "her" : "him";
@@ -8284,6 +8489,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 					truncated: r.historyTruncated,
 					continuous: this.continuous(r)
 				},
+				fullProfile: this.fullProfile.has(r.personId),
 				panel
 			};
 		}
@@ -8372,7 +8578,8 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			ended.push({
 				slug,
 				kind,
-				status: r.status
+				status: r.status,
+				at: str(r.at)
 			});
 		}
 		return {
@@ -8580,17 +8787,22 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		if (!s.connected) return { kind: "connect" };
 		if (!s.onHerChat || s.group) return { kind: "hidden" };
 		const name = s.name ?? "her";
-		if (s.importing) return {
-			kind: "importing",
-			name,
-			slug: s.importing.slug
-		};
+		if (!(!!s.badge?.slug && s.badge.kind !== "not-imported" && s.existing)) {
+			if (s.reading) return {
+				kind: "importing",
+				name,
+				slug: null,
+				say: "Reading her profile"
+			};
+			if (s.importing) return {
+				kind: "importing",
+				name,
+				slug: s.importing.slug
+			};
+		}
 		if (!s.badge) return { kind: "checking" };
-		if (s.badge.kind === "not-imported") return s.fullProfile || s.graceOver ? {
+		if (s.badge.kind === "not-imported") return {
 			kind: "import",
-			name
-		} : {
-			kind: "reading",
 			name
 		};
 		if (s.badge.slug) return {
@@ -8632,6 +8844,11 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		if (status === 402) return {
 			kind: "plan",
 			message
+		};
+		if (status === 400 && body?.needs_profile === true) return {
+			kind: "failed",
+			message: typeof body.error === "string" && body.error.trim() ? body.error.trim() : "RizzBot needs her whole profile. Open her profile on Tinder, then press Import again.",
+			retry: false
 		};
 		return {
 			kind: "failed",
@@ -8936,7 +9153,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		}
 		return out;
 	}
-	function scrapePanel(doc) {
+	function findPanel(doc) {
 		try {
 			const markers = [
 				"Looking for",
@@ -8956,18 +9173,19 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				if (t.length < 20 || t.length > 8e3) continue;
 				let score = 0;
 				for (const m of markers) if (t.includes(m)) score++;
-				if (score >= 2 && (score > bestScore || score === bestScore && t.length < bestLen)) {
+				if (score >= 2 && (score > bestScore || score === bestScore && t.length <= bestLen) && !el.closest("[role=\"log\"]") && !el.querySelector("[role=\"log\"]")) {
 					bestScore = score;
 					bestLen = t.length;
 					best = el;
 				}
 			}
-			if (!best) return null;
-			const lines = (best.innerText ?? best.textContent ?? "").split("\n").map((s) => s.trim()).filter(Boolean);
-			return lines.length ? { text: lines } : null;
+			return best;
 		} catch {
 			return null;
 		}
+	}
+	function panelLines(el) {
+		return (el.innerText ?? el.textContent ?? "").split("\n").map((s) => s.trim()).filter(Boolean);
 	}
 	function onUrlChange(win, cb, everyMs = 600) {
 		let last = win.location.href;
@@ -8982,6 +9200,163 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		return () => {
 			win.clearInterval(t);
 			win.removeEventListener("popstate", check);
+		};
+	}
+	var profileTiming = {
+		settleMs: 1200,
+		linkWaitMs: 3e3,
+		loadMs: 6e3,
+		drawMs: 1e3,
+		readMs: 2e3,
+		steps: 12,
+		stepMs: 120,
+		backMs: 2e3,
+		pollMs: 50
+	};
+	function profilePath(matchId, personId) {
+		return `/app/messages/${matchId}/profile/${personId}`;
+	}
+	function profileMatch(pathname) {
+		const m = /^\/app\/messages\/([0-9a-f]{48})\/profile\/[0-9a-f]{24}\/?$/.exec(pathname);
+		return m ? m[1] : null;
+	}
+	function onHer(d, matchId) {
+		const p = d.win.location.pathname;
+		return matchFromPath(p) === matchId || profileMatch(p) === matchId;
+	}
+	async function until$1(d, test, ms) {
+		const end = d.now() + ms;
+		for (;;) {
+			if (test()) return true;
+			if (d.now() >= end) return false;
+			await d.sleep(profileTiming.pollMs);
+		}
+	}
+	function profileLink(d, path) {
+		const here = d.win.location;
+		for (const a of Array.from(d.doc.querySelectorAll("a[href]"))) try {
+			const u = new URL(a.getAttribute("href") ?? "", here.href);
+			if (u.origin === here.origin && u.pathname === path) return a;
+		} catch {}
+		return null;
+	}
+	var SCROLLS = /^(auto|scroll|overlay)$/;
+	function scrollBlockOf(el, d) {
+		for (let n = el; n && n !== d.doc.body && n !== d.doc.documentElement; n = n.parentElement) if (SCROLLS.test(d.win.getComputedStyle(n).overflowY)) return n;
+		return null;
+	}
+	function scrollerOf(el, d) {
+		for (let n = el; n && n !== d.doc.body && n !== d.doc.documentElement; n = n.parentElement) if (SCROLLS.test(d.win.getComputedStyle(n).overflowY) && n.scrollHeight > n.clientHeight + 1) return n;
+		const page = d.doc.scrollingElement;
+		return page && page.scrollHeight > page.clientHeight + 1 ? page : null;
+	}
+	function herPanel(d) {
+		const block = findPanel(d.doc);
+		const name = d.name()?.trim().toLowerCase();
+		if (!block || !name) return null;
+		const shows = (el) => !!el && (el.textContent ?? "").toLowerCase().includes(name);
+		return shows(block) || shows(scrollBlockOf(block, d)) ? block : null;
+	}
+	function joinReads(had, next) {
+		for (let k = Math.min(had.length, next.length); k > 0; k--) {
+			let same = true;
+			for (let i = 0; i < k && same; i++) same = had[had.length - k + i] === next[i];
+			if (same) return [...had, ...next.slice(k)];
+		}
+		return [...had, ...next];
+	}
+	async function readPanel(d, matchId) {
+		const block = herPanel(d);
+		if (!block) return null;
+		let lines = panelLines(block);
+		const box = scrollerOf(block, d);
+		if (box) {
+			const top = box.scrollTop;
+			const end = d.now() + profileTiming.readMs;
+			for (let i = 0; i < profileTiming.steps && d.now() < end; i++) {
+				const before = box.scrollTop;
+				if (before + box.clientHeight >= box.scrollHeight - 1) break;
+				box.scrollTop = before + Math.max(1, box.clientHeight);
+				if (box.scrollTop <= before) break;
+				await d.sleep(profileTiming.stepMs);
+				if (!onHer(d, matchId)) return null;
+				const now = findPanel(d.doc);
+				if (now) lines = joinReads(lines, panelLines(now));
+			}
+			box.scrollTop = top;
+		}
+		return lines.length ? { text: lines } : null;
+	}
+	async function captured(d, matchId) {
+		await until$1(d, () => !onHer(d, matchId) || !!herPanel(d), profileTiming.drawMs);
+		const panel = onHer(d, matchId) ? herPanel(d) : null;
+		const text = panel ? panelLines(panel) : [];
+		return {
+			ok: true,
+			panel: text.length ? { text } : null
+		};
+	}
+	var navOf = (win) => {
+		const n = win.navigation;
+		return n && typeof n.entries === "function" ? n : null;
+	};
+	function spotOf(win) {
+		return {
+			key: navOf(win)?.currentEntry?.key ?? null,
+			depth: win.history.length
+		};
+	}
+	function pushedOver(win, before) {
+		const nav = navOf(win);
+		if (nav && before.key !== null) {
+			const cur = nav.currentEntry;
+			if (!cur || cur.key === before.key) return false;
+			return nav.entries()[cur.index - 1]?.key === before.key;
+		}
+		return win.history.length > before.depth;
+	}
+	async function backToChat(d, matchId, before) {
+		if (profileMatch(d.win.location.pathname) !== matchId || !pushedOver(d.win, before)) return;
+		d.win.history.back();
+		await until$1(d, () => matchFromPath(d.win.location.pathname) === matchId, profileTiming.backMs);
+	}
+	async function loadProfile(d, matchId) {
+		if (d.hasFull()) return captured(d, matchId);
+		const settle = d.openedAt + profileTiming.settleMs - d.now();
+		if (settle > 0 && await until$1(d, d.hasFull, settle)) return captured(d, matchId);
+		if (!onHer(d, matchId)) return {
+			ok: false,
+			why: "no-link"
+		};
+		const linkNow = () => {
+			const her = d.personId();
+			return her && onHer(d, matchId) ? profileLink(d, profilePath(matchId, her)) : null;
+		};
+		if (!linkNow() && !await until$1(d, () => d.hasFull() || !!linkNow(), profileTiming.linkWaitMs)) return {
+			ok: false,
+			why: "no-link"
+		};
+		if (d.hasFull()) return captured(d, matchId);
+		const link = linkNow();
+		if (!link) return {
+			ok: false,
+			why: "no-link"
+		};
+		const before = spotOf(d.win);
+		link.click();
+		const loaded = await until$1(d, d.hasFull, profileTiming.loadMs);
+		let panel = null;
+		if (loaded) {
+			await until$1(d, () => !onHer(d, matchId) || !!herPanel(d), profileTiming.drawMs);
+			if (onHer(d, matchId)) panel = await readPanel(d, matchId);
+		}
+		await backToChat(d, matchId, before);
+		return loaded ? {
+			ok: true,
+			panel
+		} : {
+			ok: false,
+			why: "not-loaded"
 		};
 	}
 	var sendTiming = {
@@ -9104,6 +9479,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		behindTiming: () => behindTiming,
 		runsTiming: () => runsTiming,
 		start: () => start,
+		stopTiming: () => stopTiming,
 		timing: () => timing
 	});
 	var LEVELS_KEY = "tinder.levels";
@@ -9116,9 +9492,12 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		retryMs: 3e4,
 		recheckMs: 3e4,
 		importRecheckMs: 2e4,
-		graceMs: 6e3,
 		uploadMs: 500,
 		importDeadlineMs: 3e5
+	};
+	var stopTiming = {
+		startWaitMs: 4e4,
+		holdMs: 3e4
 	};
 	var runsTiming = {
 		firstMs: 4e3,
@@ -9135,18 +9514,25 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		const panel = new Panel(doc);
 		const marks = new Marks(doc, () => rowTargets(doc));
 		const badges = new Map();
+		const isIn = (id) => {
+			const b = badges.get(id);
+			return !!b?.slug && b.kind !== "not-imported";
+		};
 		const sent = new Map();
 		const inFlight = new Set();
 		const importing = new Map();
+		const reading = new Map();
+		let addingNow = null;
 		let held = false;
 		let openedAt = Date.now();
 		let followed = null;
 		const historyAt = new Map();
 		const drafts = new DraftsWatch(() => createApi(host), () => refresh());
+		const quiet = new QuietLook(win);
 		let runs = new Map();
 		let runsNow = null;
 		let runsTimer = null;
-		let runsBusy = false;
+		let runsFlight = null;
 		const failed = new Map();
 		const badgeAt = new Map();
 		const drawn = new Map();
@@ -9156,6 +9542,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		const behind = new Map();
 		const landed = new WeakMap();
 		const starting = new Set();
+		const stopping = new Map();
 		const cardError = new Map();
 		const boxError = new Map();
 		const boxText = new Map();
@@ -9187,7 +9574,12 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				const open = matchFromPath(win.location.pathname);
 				const slug = open ? badges.get(open)?.slug : null;
 				if (slug) host.openTab(girlUrl(createApi(host).origin, slug));
-			}
+			},
+			onReimport: () => {
+				const open = matchFromPath(win.location.pathname);
+				if (open && isIn(open)) pressImport(open, "full");
+			},
+			onStop: () => void runStop()
 		}, levelOf(boxOf), chatPage(doc, win));
 		let syncing = false;
 		let syncTimer = null;
@@ -9279,7 +9671,9 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 						const was = badges.get(b.id);
 						badges.set(b.id, badge);
 						badgeAt.set(b.id, Date.now());
-						if (badge.added || was && was.kind !== badge.kind) drafts.refresh(b.id, { tinder_match: b.id }, true);
+						if (badge.added) drafts.runOver(b.id, { tinder_match: b.id }, badge.lastFrom === "her" ? "her" : "other");
+						else if (was && was.kind !== badge.kind) drafts.refresh(b.id, { tinder_match: b.id }, true);
+						quietAfter(b.id, badge);
 						const imp = importing.get(b.id);
 						if (imp && (badge.kind !== "not-imported" && badge.kind !== "busy" || Date.now() - imp.since > timing.importDeadlineMs)) importing.delete(b.id);
 					}
@@ -9309,6 +9703,24 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				recheck = true;
 				scheduleSync(importing.size ? timing.importRecheckMs : timing.recheckMs);
 			}
+		}
+		function quietAfter(id, badge) {
+			if (badge.lastFrom !== "her" || badge.ready || !badge.slug) return quiet.cancel(id);
+			if (!badge.added) return;
+			const at = badge.lastAt ? Date.parse(badge.lastAt) : NaN;
+			quiet.her(id, Number.isFinite(at) ? at : null, () => quietLook(id));
+		}
+		async function quietLook(id) {
+			const b = badges.get(id);
+			if (doc.visibilityState === "hidden" || !b?.slug || b.lastFrom !== "her" || b.ready) return false;
+			if (matchFromPath(win.location.pathname) === id) {
+				const [answer] = await Promise.all([drafts.look(id, { tinder_match: id }), readRunsNow()]);
+				return stillQuiet(answer);
+			}
+			await readRunsNow();
+			const now = badges.get(id);
+			const run = now?.slug ? runs.get(now.slug) : void 0;
+			return !(run && runLook(run.kind) === "draft") && now?.lastFrom === "her" && !now.ready && !drafts.get(id)?.drafts;
 		}
 		function chunks(batch) {
 			const out = [];
@@ -9359,7 +9771,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			return ringFor(badge, {
 				tile: capture.listedAs(id) === "new",
 				syncing: inFlight.has(id),
-				importing: importing.has(id),
+				importing: importing.has(id) || reading.has(id),
 				run: slug ? runs.get(slug) ?? null : null,
 				drafting: starting.has(id) || drafts.drafting(id),
 				ready: readyOf(id),
@@ -9382,7 +9794,11 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		}
 		function drawRings() {
 			const connected = createApi(host).connected();
-			const ids = new Set([...badges.keys(), ...importing.keys()]);
+			const ids = new Set([
+				...badges.keys(),
+				...importing.keys(),
+				...reading.keys()
+			]);
 			for (const id of marks.ids()) if (!ids.has(id) || !connected) {
 				marks.set(id, null);
 				drawn.delete(id);
@@ -9422,20 +9838,23 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				readRunsNow();
 			}, delay ?? (working() ? runsTiming.fastMs : runsTiming.idleMs));
 		}
-		async function readRunsNow() {
+		function readRunsNow() {
+			if (runsFlight) return runsFlight;
 			const api = createApi(host);
-			if (runsBusy || !api.connected() || doc.visibilityState === "hidden") return;
-			runsBusy = true;
-			try {
-				const r = readRuns(await api.call("GET", `/api/connect/runs${runsNow ? `?since=${encodeURIComponent(runsNow)}` : ""}`, void 0, 15e3));
-				runs = r.runs;
-				if (r.now) runsNow = r.now;
-				for (const e of r.ended) runEnded(e);
-			} catch {} finally {
-				runsBusy = false;
-				refresh();
-				scheduleRuns();
-			}
+			if (!api.connected() || doc.visibilityState === "hidden") return Promise.resolve();
+			runsFlight = (async () => {
+				try {
+					const r = readRuns(await api.call("GET", `/api/connect/runs${runsNow ? `?since=${encodeURIComponent(runsNow)}` : ""}`, void 0, 15e3));
+					runs = r.runs;
+					if (r.now) runsNow = r.now;
+					for (const e of r.ended) runEnded(e);
+				} catch {} finally {
+					runsFlight = null;
+					refresh();
+					scheduleRuns();
+				}
+			})();
+			return runsFlight;
 		}
 		function runEnded(e) {
 			const id = matchOfSlug(e.slug);
@@ -9446,7 +9865,13 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				recheck = true;
 				scheduleSync(0);
 			}
-			if (badges.get(id)?.slug) drafts.refresh(id, { tinder_match: id }, true);
+			if (badges.get(id)?.slug) {
+				const now = runs.get(e.slug);
+				const since = drafts.expectedSince(id);
+				const endedAt = e.at ? Date.parse(e.at) : NaN;
+				if (look === "draft" && !(since !== null && !(endedAt >= since)) && !(now && runLook(now.kind) === "draft")) drafts.runOver(id, { tinder_match: id }, "other");
+				else drafts.refresh(id, { tinder_match: id }, true);
+			}
 			if (look === "other") return;
 			if (e.status === "error" && matchFromPath(win.location.pathname) !== id) failed.set(id, look === "import" ? "RizzBot could not import her. Open her chat and press Import again." : "RizzBot could not finish her drafts. Open her chat to try again.");
 			else if (e.status === "done") failed.delete(id);
@@ -9479,8 +9904,8 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				name: open ? capture.nameOf(open) : null,
 				badge: open ? badges.get(open) ?? null : null,
 				importing: open ? importing.get(open) ?? null : null,
-				fullProfile: !!open && capture.hasFullProfile(open),
-				graceOver: Date.now() - openedAt > timing.graceMs
+				reading: !!open && reading.has(open),
+				existing: !!open && (reading.get(open) ?? importing.get(open)?.existing ?? false)
 			});
 		}
 		function drawInChat() {
@@ -9510,10 +9935,13 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			}
 			const mine = sending && sending.match === open ? sending : null;
 			const note = open ? cardError.get(open) : void 0;
+			const drafting = !!open && (drafts.drafting(open) || starting.has(open));
+			const stopAt = open ? stopping.get(open) : void 0;
+			if (open && stopAt !== void 0 && stopAt > 0 && (!drafting || Date.now() - stopAt > stopTiming.holdMs)) stopping.delete(open);
 			inchat.render(inChatView({
 				offer: o,
 				answer,
-				drafting: !!open && (drafts.drafting(open) || starting.has(open)),
+				drafting,
 				sending: mine ? {
 					line: mine.line,
 					done: mine.done,
@@ -9521,7 +9949,9 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				} : null,
 				shown: mine ? mine.set : null,
 				staleSet: open ? stale.of(open) : null,
-				behind: !!open && behind.has(open)
+				behind: !!open && behind.has(open),
+				stopping: !!open && stopping.has(open),
+				reimporting: !!open && (addingNow !== null || reading.has(open) || importing.has(open))
 			}), {
 				card: note && note.set === answer?.drafts?.id ? note.text : null,
 				box: open ? boxError.get(open) ?? null : null
@@ -9547,6 +9977,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			boxError.delete(open);
 			cardError.delete(open);
 			failed.delete(open);
+			stopping.delete(open);
 			starting.add(open);
 			refresh();
 			try {
@@ -9562,6 +9993,27 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				boxError.set(open, e instanceof Error ? e.message : "RizzBot could not be reached. Try again.");
 			} finally {
 				starting.delete(open);
+				refresh();
+				scheduleRuns(runsTiming.fastMs);
+			}
+		}
+		async function runStop() {
+			const open = matchFromPath(win.location.pathname);
+			if (!open || stopping.has(open)) return;
+			const who = { tinder_match: open };
+			stopping.set(open, 0);
+			boxError.delete(open);
+			refresh();
+			try {
+				const until = Date.now() + stopTiming.startWaitMs;
+				while (starting.has(open) && Date.now() < until) await new Promise((r) => win.setTimeout(r, 150));
+				const stopped = await stopDraft(createApi(host), who);
+				stopping.set(open, Date.now());
+				drafts.runOver(open, who, stopped ? "stopped" : "other");
+			} catch (e) {
+				stopping.delete(open);
+				boxError.set(open, e instanceof Error ? e.message : "RizzBot could not be reached. Try again.");
+			} finally {
 				refresh();
 				scheduleRuns(runsTiming.fastMs);
 			}
@@ -9679,8 +10131,10 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				}
 			});
 		}
-		function pressImport(matchId) {
-			if (importing.has(matchId)) return;
+		function pressImport(matchId, onExisting) {
+			if (importing.has(matchId) || reading.has(matchId)) return;
+			if (sending) return;
+			if (addingNow) return stillAdding(addingNow.name);
 			if (importGate({
 				matchId,
 				openMatch: matchFromPath(win.location.pathname)
@@ -9696,25 +10150,120 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				});
 				return;
 			}
-			if (!capture.hasFullProfile(matchId) && Date.now() - openedAt <= timing.graceMs) {
-				const name = capture.nameOf(matchId) ?? "her";
-				held = true;
-				panel.show({
-					kind: "card",
-					icon: "warn",
-					title: `Reading ${name}'s profile`,
-					text: ["Tinder is still loading her profile. Press Import again in a moment."],
-					onClose: release
-				});
-				return;
-			}
-			runImport(matchId);
+			readThenImport(matchId, onExisting);
 		}
-		async function runImport(matchId, onExisting) {
-			if (importing.has(matchId)) return;
+		let waitNotice = false;
+		let lastAdding = null;
+		function stillAdding(name) {
+			held = true;
+			waitNotice = true;
+			panel.show({
+				kind: "card",
+				icon: "warn",
+				title: `Still adding ${name}`,
+				text: [`RizzBot is still adding ${name}. Wait for it to finish.`],
+				onClose: () => {
+					waitNotice = false;
+					if (addingNow && lastAdding) adding(lastAdding.name, lastAdding.value, lastAdding.step);
+					else release();
+				}
+			});
+		}
+		function adding(name, value, step) {
+			lastAdding = {
+				name,
+				value,
+				step
+			};
+			if (!waitNotice) panel.show({
+				kind: "card",
+				title: `Adding ${name}`,
+				text: [],
+				icon: "spin",
+				progress: {
+					value,
+					step
+				}
+			});
+		}
+		function doneAdding() {
+			addingNow = null;
+			waitNotice = false;
+			lastAdding = null;
+		}
+		const readBar = (ms) => .05 + .4 * (1 - Math.exp(-ms / 3e3));
+		async function readThenImport(matchId, onExisting) {
+			const existing = isIn(matchId);
+			reading.set(matchId, existing);
 			const name = capture.nameOf(matchId) ?? "her";
-			const payload = capture.importPayload(matchId, scrapePanel(doc));
+			addingNow = {
+				match: matchId,
+				name
+			};
+			held = true;
+			const began = Date.now();
+			let creeping = true;
+			const creep = () => {
+				if (!creeping) return;
+				adding(name, readBar(Date.now() - began), "Reading her profile");
+				win.setTimeout(creep, 100);
+			};
+			creep();
+			refresh();
+			let read;
+			try {
+				read = await loadProfile({
+					doc,
+					win,
+					hasFull: () => capture.hasFullProfile(matchId),
+					personId: () => capture.personOf(matchId),
+					name: () => capture.nameOf(matchId),
+					openedAt,
+					now: () => Date.now(),
+					sleep: (ms) => new Promise((r) => win.setTimeout(r, ms))
+				}, matchId);
+			} catch {
+				read = {
+					ok: false,
+					why: "not-loaded"
+				};
+			} finally {
+				reading.delete(matchId);
+				creeping = false;
+			}
+			if (read.ok) return runImport(matchId, onExisting, read.panel, {
+				from: readBar(Date.now() - began),
+				existing
+			});
+			doneAdding();
+			notRead(onExisting === "full");
+			refresh();
+		}
+		function notRead(reimport) {
+			held = true;
+			panel.show({
+				kind: "card",
+				icon: "error",
+				tone: "error",
+				title: "Could not read her profile",
+				text: [reimport ? "Open her profile on Tinder, then press Re-import her profile again." : "Open her profile on Tinder, then press Import again."],
+				onClose: release
+			});
+		}
+		async function runImport(matchId, onExisting, profile, go = {}) {
+			if (importing.has(matchId) || reading.has(matchId) || sending) return;
+			if (addingNow && addingNow.match !== matchId) return stillAdding(addingNow.name);
+			const name = capture.nameOf(matchId) ?? "her";
+			const from = go.from ?? .05;
+			const existing = go.existing ?? isIn(matchId);
+			if (!capture.hasFullProfile(matchId)) {
+				doneAdding();
+				notRead(onExisting === "full");
+				return refresh();
+			}
+			const payload = capture.importPayload(matchId, profile);
 			if (!payload) {
+				doneAdding();
 				held = true;
 				panel.show({
 					kind: "card",
@@ -9724,31 +10273,26 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 					text: ["Reload her chat on Tinder, wait for her profile to show, and press Import again."],
 					onClose: release
 				});
-				return;
+				return refresh();
 			}
+			addingNow = {
+				match: matchId,
+				name
+			};
 			held = true;
 			importing.set(matchId, {
 				slug: null,
-				since: Date.now()
+				since: Date.now(),
+				existing
 			});
-			drawRings();
+			refresh();
 			const api = createApi(host);
-			const title = `Adding ${name}`;
 			const started = Date.now();
 			let bar = true;
 			const tick = () => {
 				if (!bar) return;
 				const f = Math.min(1, (Date.now() - started) / timing.uploadMs);
-				panel.show({
-					kind: "card",
-					title,
-					text: [],
-					icon: "spin",
-					progress: {
-						value: .05 + .9 * f,
-						step: f < .5 ? "Reading her profile" : "Sending to RizzBot"
-					}
-				});
+				adding(name, from + (.95 - from) * f, "Sending to RizzBot");
 				if (f < 1) win.setTimeout(tick, 50);
 			};
 			tick();
@@ -9764,10 +10308,12 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			const rest = timing.uploadMs - (Date.now() - started);
 			if (rest > 0) await new Promise((r) => win.setTimeout(r, rest));
 			bar = false;
+			doneAdding();
 			if (end.kind === "started") {
 				importing.set(matchId, {
 					slug: end.slug,
-					since: Date.now()
+					since: Date.now(),
+					existing
 				});
 				const photos = Array.isArray(payload.user?.photos) ? payload.user.photos.length : 0;
 				const messages = Array.isArray(payload.messages) ? payload.messages.length : 0;
@@ -9817,12 +10363,12 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 							label: "Sync chat only",
 							blue: true,
 							icon: "sync",
-							onClick: () => void runImport(matchId, "chat")
+							onClick: () => void runImport(matchId, "chat", profile)
 						},
 						{
 							label: "Full re-import",
 							icon: "retry",
-							onClick: () => void runImport(matchId, "full")
+							onClick: () => void runImport(matchId, "full", profile)
 						},
 						{
 							label: "Cancel",
@@ -9857,18 +10403,20 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 							label: "Try again",
 							primary: true,
 							icon: "retry",
-							onClick: () => void runImport(matchId, onExisting)
+							onClick: () => void runImport(matchId, onExisting, profile)
 						}] : [],
 						onClose: release
 					});
 				}
 			}
-			drawRings();
+			refresh();
 		}
 		let seenHref = win.location.href;
 		function chatChanged() {
 			if (win.location.href === seenHref) return;
 			seenHref = win.location.href;
+			const chat = matchFromPath(win.location.pathname) ?? profileMatch(win.location.pathname);
+			if (chat !== null && chat === boxOf) return refresh();
 			openedAt = Date.now();
 			followed = null;
 			const now = matchFromPath(win.location.pathname);
@@ -9882,16 +10430,19 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			inchat.setBox(now ? boxText.get(now) ?? "" : "");
 			inchat.setLevel(levelOf(now));
 			boxOf = now;
-			if (!panel.isWorking()) held = false;
+			if (addingNow) {
+				if (waitNotice && lastAdding) {
+					waitNotice = false;
+					adding(lastAdding.name, lastAdding.value, lastAdding.step);
+				}
+			} else if (!panel.isWorking()) held = false;
 			refresh();
-			win.setTimeout(refresh, timing.graceMs + 100);
 		}
 		const onReady = () => {
 			marks.watch();
 			inchat.watch();
 			refresh();
 			onUrlChange(win, chatChanged, URL_POLL_MS);
-			win.setTimeout(refresh, timing.graceMs + 100);
 			scheduleRuns(runsTiming.firstMs);
 			doc.addEventListener("visibilitychange", () => {
 				if (doc.visibilityState === "hidden") return;
