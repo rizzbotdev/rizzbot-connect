@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.28.1
+// @version      1.28.2
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -1720,9 +1720,17 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			};
 		}
 		const j = r.job;
+		const sd = r.said;
+		const saidWords = girl && sd ? str$4(sd.thoughts)?.trim() : null;
 		return {
 			girl,
 			drafts,
+			said: saidWords ? {
+				ask: str$4(sd.ask)?.trim() ?? null,
+				words: saidWords,
+				at: str$4(sd.at) ?? "",
+				worked: typeof sd.worked === "number" && Number.isInteger(sd.worked) && sd.worked >= 1 ? sd.worked : null
+			} : null,
 			drafting: r.drafting === true,
 			lastFrom: r.last_from === "him" || r.last_from === "her" ? r.last_from : null,
 			app: str$4(r.app)?.trim() ?? null,
@@ -1951,6 +1959,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				this.follow(key, had?.answer ?? {
 					girl: null,
 					drafts: null,
+					said: null,
 					drafting: false,
 					lastFrom: null,
 					app: null,
@@ -3996,7 +4005,10 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .bub.her { background: hsl(240 6% 15%); color: hsl(220 14% 90% / .85); border-radius: 16px 16px 16px 2px; align-self: flex-start; max-width: 85%; z-index: auto; }
 /* the hover cards: RizzBot's popover. Hover only: a press never pins one. As on her page, the grade's opens
    under the grade, right edges level; the info card opens to the LEFT of the info button, level with it, in the
-   free space beside the card (so neither covers the line it is about) */
+   free space beside the card (so neither covers the line it is about).
+   A FINGER has no hover: its "hover" stays on the button after the tap, and the card stayed open over the next
+   draft's Send, where a tap on the card went THROUGH it to that Send (found 2026-12-03, the owner's phone). So a
+   tap opens the card (.tapped) and the next tap closes it, and an open card takes the tap that lands on it */
 .pop { position: absolute; left: auto; right: 0; top: calc(100% - 6px); z-index: 12; width: 304px; max-width: 100%; background: hsl(240 8% 6.5%); border: 1px solid hsl(240 6% 15%); border-radius: 10px; padding: 10px; box-shadow: 0 12px 32px rgb(0 0 0 / .6); display: none; flex-direction: column; gap: 6px; pointer-events: none; }
 .rowd.last .pop.g { top: auto; bottom: calc(100% - 6px); }
 .ctl .pop { right: calc(100% + 14px); top: 38px; max-width: min(304px, calc(100cqw - 100% - 44px)); }
@@ -4007,7 +4019,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
   .ctl .pop { right: auto; left: 0; top: calc(100% - 6px); max-width: 100%; }
   .rowd.last .ctl .pop { top: auto; bottom: calc(100% - 6px); }
 }
-.seat:hover + .pop, .seat:focus-visible + .pop { display: flex; }
+.seat:not(.touch):hover + .pop, .seat:focus-visible + .pop { display: flex; }
+.pop.tapped { display: flex; pointer-events: auto; }
 .pop p { margin: 0; font-size: 12.5px; line-height: 1.45; color: hsl(220 14% 93%); }
 .pop .lbl { font-size: 10px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: hsl(240 6% 66%); }
 .pop .why { color: hsl(240 6% 66%); }
@@ -4060,6 +4073,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .sp { display: inline-block; max-width: 100%; padding: 0 .5em; border-radius: .7em .7em .25em .7em; font-family: var(--round); font-size: .95em; white-space: normal; overflow-wrap: anywhere; color: #fff; background: var(--green); }
 /* chat style: his message to RizzBot (her page's quiet neutral bubble) and the answer */
 .talk { border-top: 1px solid rgb(255 255 255 / .07); padding: 10px 8px 6px; display: flex; flex-direction: column; gap: 8px; }
+/* an answer with no drafts over it: the card is the answer alone, a little wider than the drafts' least */
+.card.said { min-width: min(100%, 420px); }
+.card.said > .talk { border-top: 0; padding-top: 6px; }
 .talk .mine { align-self: flex-end; max-width: 85%; background: hsl(240 6% 12%); color: hsl(220 14% 93% / .9); border-radius: 14px 14px 2px 14px; padding: 6px 11px; font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .talk .ans { display: flex; gap: 8px; align-items: flex-start; }
 .talk .ans > div { font-size: 13px; line-height: 1.55; color: #d6d6dc; flex: 1; min-width: 0; }
@@ -4107,7 +4123,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .cbox textarea { display: block; min-height: 34px; min-width: 0; flex: 1; resize: none; background: transparent; border: 0; padding: 6px; font-family: inherit; font-size: 16px; line-height: 22px; color: hsl(220 14% 93%); outline: none; scrollbar-width: none; margin: 0; }
 .cbox textarea:focus-visible { outline: none; }
 .cbox textarea { caret-color: hsl(350 89% 66%); }
-.cbox textarea::placeholder { color: hsl(350 45% 78% / .5); }
+/* the hint is one line: in a narrow chat (a phone) it wrapped, and its second line was cut off by the box */
+.cbox textarea::placeholder { color: hsl(350 45% 78% / .5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cbox textarea:disabled { opacity: .5; cursor: default; }
 .cbox .r2 { margin-top: 4px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid hsl(350 89% 60% / .16); padding: 6px; }
 .cbox .r2.dimmed { opacity: .7; }
@@ -4172,6 +4189,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		sug = null;
 		lvl = null;
 		menu = null;
+		popKey = null;
 		row2 = null;
 		boxErr = null;
 		wasCard = false;
@@ -4195,6 +4213,20 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			this.page = page;
 			this.level = isLevel(level) ? level : "normal";
 			[this.cardHost, this.cardWrap] = this.shadow("card");
+			this.cardWrap.addEventListener("pointerdown", (e) => {
+				if (!this.popKey) return;
+				const at = e.target;
+				if (!(at?.closest?.(".pop.tapped") ?? (at?.closest?.(".seat")?.nextElementSibling?.classList.contains("tapped") ? at : null))) this.setPop(null);
+			}, true);
+			this.cardWrap.addEventListener("click", (e) => {
+				if (!e.target?.closest?.(".pop.tapped")) return;
+				e.preventDefault();
+				e.stopPropagation();
+				this.setPop(null);
+			}, true);
+			this.doc.addEventListener("pointerdown", (e) => {
+				if (this.popKey && !e.composedPath().includes(this.cardHost)) this.setPop(null);
+			}, true);
 			[this.boxHost, this.boxWrap, this.boxRoot] = this.shadow("box");
 			this.dress();
 			this.buildBox();
@@ -4366,7 +4398,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		draw() {
 			const parts = this.page.spot();
 			const stick = this.page.atFoot(parts?.scroller ?? null);
-			const msgs = parts && this.view.card.kind === "drafts" ? this.page.messages() : [];
+			const msgs = parts && (this.view.card.kind === "drafts" || this.view.card.kind === "said") ? this.page.messages() : [];
 			const key = JSON.stringify([
 				this.view.card,
 				this.cardError,
@@ -4382,7 +4414,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				this.measures = [];
 				const card = this.buildCard(this.view.card, msgs);
 				const v = this.view.card;
-				const shown = v.kind === "none" ? "" : `${this.match}|${v.kind}|${v.kind === "drafts" ? v.drafts.id : ""}`;
+				const shown = v.kind === "none" ? "" : `${this.match}|${v.kind}|${v.kind === "drafts" ? v.drafts.id : v.kind === "said" ? v.said.at : ""}`;
 				if (card && shown !== this.cardShown) {
 					card.classList.add("enter");
 					card.addEventListener("animationend", (e) => {
@@ -4429,6 +4461,13 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				block.append(w);
 				return block;
 			}
+			if (v.kind === "said") {
+				const card = this.el("div", "card said");
+				card.append(this.talk(v.said.ask, v.said.words, msgs, null));
+				if (this.cardError) card.append(this.el("p", "err", this.cardError));
+				block.append(card);
+				return block;
+			}
 			if (v.kind !== "drafts") {
 				const lone = this.el("div", "lone");
 				const line = this.el("span", "state-line");
@@ -4462,17 +4501,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				if (stop) s.append(stop);
 				return s;
 			};
-			if (d.ask) {
-				const talk = this.el("div", "talk");
-				talk.append(this.el("div", "mine", d.ask));
-				if (d.words) {
-					const ans = this.el("div", "ans");
-					ans.append(this.mark(), this.words(this.el("div"), d.words, msgs));
-					talk.append(ans);
-				}
-				if (side) talk.append(sideEl());
-				card.append(talk);
-			} else if (d.words) {
+			const said = v.said;
+			if (d.ask && !said) card.append(this.talk(d.ask, d.words, msgs, side ? sideEl() : null));
+			else if (d.words) {
 				const open = this.openSet === d.id;
 				const bar = this.el("div", "bar");
 				bar.setAttribute("data-open", open ? "1" : "0");
@@ -4484,18 +4515,30 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				lab.setAttribute("aria-expanded", String(open));
 				lab.append(this.doc.createTextNode(workedWords(d.worked)), this.icon("right"));
 				top.append(lab);
-				if (side) top.append(sideEl());
+				if (side && !said) top.append(sideEl());
 				bar.append(top);
 				if (open) bar.append(this.words(this.el("div", "full"), d.words, msgs));
 				card.append(bar);
-			} else if (side) {
+			} else if (side && !said) {
 				const foot = this.el("div", "foot");
 				foot.append(sideEl());
 				card.append(foot);
 			}
+			if (said) card.append(this.talk(said.ask, said.words, msgs, side ? sideEl() : null));
 			if (this.cardError) card.append(this.el("p", "err", this.cardError));
 			block.append(card);
 			return block;
+		}
+		talk(ask, words, msgs, side) {
+			const talk = this.el("div", "talk");
+			if (ask) talk.append(this.el("div", "mine", ask));
+			if (words) {
+				const ans = this.el("div", "ans");
+				ans.append(this.mark(), this.words(this.el("div"), words, msgs));
+				talk.append(ans);
+			}
+			if (side) talk.append(side);
+			return talk;
 		}
 		stopButton(stopping) {
 			const onStop = this.on.onStop?.bind(this.on);
@@ -4534,9 +4577,11 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (sending) plane.disabled = true;
 			ctl.append(plane);
 			if (line.why) {
-				const info = this.hoverOnly(this.button("seat", "why this line", () => {}));
+				const key = `${d.id}:${line.index}:why`;
+				const info = this.hoverOnly(this.button("seat", "why this line", () => {}), key);
 				info.append(this.icon("info"));
-				const pop = this.el("div", "pop");
+				const pop = this.el("div", this.popKey === key ? "pop tapped" : "pop");
+				pop.setAttribute("data-pop", key);
 				pop.setAttribute("role", "tooltip");
 				pop.append(this.el("p", "lbl", "Why this line"), this.el("p", "why", line.why));
 				ctl.append(info, pop);
@@ -4548,13 +4593,15 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			row.append(ctl, bubs);
 			if (line.grade) {
 				const hex = CHESS_HEX[line.grade.rating] ?? "#a1a1aa";
-				const seat = this.hoverOnly(this.button("seat g", line.grade.word, () => {}));
+				const key = `${d.id}:${line.index}:grade`;
+				const seat = this.hoverOnly(this.button("seat g", line.grade.word, () => {}), key);
 				const img = this.el("img");
 				img.src = CHESS_ICON[line.grade.rating] ?? "";
 				img.alt = line.grade.word;
 				img.style.filter = `drop-shadow(0 0 6px ${hex}55)`;
 				seat.append(img);
-				const pop = this.el("div", "pop g");
+				const pop = this.el("div", this.popKey === key ? "pop g tapped" : "pop g");
+				pop.setAttribute("data-pop", key);
 				pop.setAttribute("role", "tooltip");
 				const p = this.el("p");
 				const b = this.el("b", void 0, `${line.grade.word}.`);
@@ -4571,9 +4618,17 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			}
 			return row;
 		}
-		hoverOnly(b) {
-			b.addEventListener("click", () => b.blur());
+		hoverOnly(b, key) {
+			b.addEventListener("pointerenter", (e) => b.classList.toggle("touch", e.pointerType === "touch" || e.pointerType === "pen"));
+			b.addEventListener("click", () => {
+				b.blur();
+				if (b.classList.contains("touch")) this.setPop(this.popKey === key ? null : key);
+			});
 			return b;
+		}
+		setPop(key) {
+			this.popKey = key;
+			for (const p of Array.from(this.cardWrap.querySelectorAll(".pop"))) p.classList.toggle("tapped", !!key && p.getAttribute("data-pop") === key);
 		}
 		followUp(bubs, anchor, key, her, then) {
 			const lines = (t) => t.split("\n").map((b) => b.trim()).filter(Boolean);
@@ -4990,6 +5045,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			card: {
 				kind: "drafts",
 				drafts: s.shown,
+				said: null,
 				sending: s.sending,
 				working: null,
 				stopping: false
@@ -4998,10 +5054,12 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		};
 		const d = s.behind ? null : s.answer?.drafts ?? null;
 		const stopping = s.drafting && s.stopping;
+		const said = s.behind || s.drafting || d && d.id === s.staleSet ? null : s.answer?.said ?? null;
 		if (d && d.id !== s.staleSet) return {
 			card: {
 				kind: "drafts",
 				drafts: d,
+				said,
 				sending: null,
 				working: s.drafting ? s.answer?.job?.stage ?? "drafting" : null,
 				stopping
@@ -5013,6 +5071,13 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				kind: "drafting",
 				stage: s.answer?.job?.stage ?? null,
 				stopping
+			},
+			box
+		};
+		if (said) return {
+			card: {
+				kind: "said",
+				said
 			},
 			box
 		};
@@ -9073,6 +9138,16 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		if (best) AVATAR.set(row, best);
 		return best;
 	}
+	var ROW_LINKS = "a.messageListItem, .messageListItem a[href]";
+	function tilePicture(a, link) {
+		const first = a.firstElementChild;
+		const p = first?.getBoundingClientRect();
+		if (!first || !p || p.width < 36 || p.height < 36 || link.height - p.height <= 8) return link;
+		const under = first.nextElementSibling;
+		if (!under || under.localName === "rizzbot-connect-mark") return link;
+		const u = under.getBoundingClientRect();
+		return u.height > 0 && u.top >= p.bottom - 1 ? p : link;
+	}
 	var CLIPS = /^(hidden|auto|scroll|clip|overlay)$/;
 	function clipperOf(el, view) {
 		for (let n = el.parentElement; n && n !== el.ownerDocument.body; n = n.parentElement) {
@@ -9087,7 +9162,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		const out = [];
 		const base = doc.location?.href ?? "https://tinder.com/";
 		const view = doc.defaultView;
-		for (const a of Array.from(doc.querySelectorAll("a.messageListItem"))) {
+		for (const a of Array.from(doc.querySelectorAll(ROW_LINKS))) {
 			const id = matchOfLink(a, base);
 			if (!id || !view) continue;
 			positioned(a, view);
@@ -9122,8 +9197,8 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		for (const a of Array.from(doc.querySelectorAll("a.matchListItem"))) {
 			const id = matchOfLink(a, base);
 			if (!id || !view) continue;
-			const box = a.getBoundingClientRect();
-			if (!box.width || !box.height) {
+			const link = a.getBoundingClientRect();
+			if (!link.width || !link.height) {
 				positioned(a, view);
 				out.push({
 					id,
@@ -9132,6 +9207,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				});
 				continue;
 			}
+			const box = tilePicture(a, link);
 			const own = view.getComputedStyle(a);
 			const mount = CLIPS.test(own.overflowX) || CLIPS.test(own.overflowY) ? a.parentElement ?? a : a;
 			positioned(mount, view);
