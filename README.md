@@ -14,8 +14,8 @@ It updates itself: Tampermonkey checks this repo's latest release and installs a
 
 When she is in RizzBot, two things sit inside her chat:
 
-- Her **drafts** show in a card right after the newest message. Each has **Send**, an info button (hover it to see why that line) and its grade. Some drafts have a follow-up tucked under them: press it to see her likely reply and your next message.
-- The **RizzBot box** sits above the app's own message field. It is red and tagged **to RizzBot**, so you cannot take it for the field under it. It has **Suggest**, the answer level, **Open in RizzBot**, and a field for a message to RizzBot ("shorter", "ask about her trip").
+- Her **drafts** show in a card right after the newest message. Each has **Send**, an info button (hover it, or tap it on a phone, to see why that line; tap again to close) and its grade. Some drafts have a follow-up tucked under them: press it to see her likely reply and your next message.
+- The **RizzBot box** sits above the app's own message field. It is red and tagged **to RizzBot**, so you cannot take it for the field under it. It has **Suggest**, the answer level, **Open in RizzBot**, and a field for a message to RizzBot ("shorter", "ask about her trip"). When you ask RizzBot something, your message and its answer show in the card right above the box, also when the answer changes no drafts.
 
 **Send** on a draft sends it for you: each bubble is typed into the app's own field and the app's own Send is pressed, one after the other, each only once the app has confirmed the one before. Then RizzBot records the line and syncs the chat. If the app never confirms a message, the box says it may have gone out: check the chat. Every draft has its Send, whichever app RizzBot has her chat on.
 
