@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.28.4
+// @version      1.28.5
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -5302,7 +5302,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			grew: (scroller, delta) => grewAtFoot(win, scroller, delta),
 			bubbleFont: () => (font ??= bubbleFont(win, chatParts$1(doc, win)?.log ?? null)) ?? "15px/20px \"Segoe UI Historic\", \"Segoe UI\", Helvetica, Arial, sans-serif",
 			cardRoom: "10px 16px 6px",
-			boxRoom: "10px 16px 0"
+			boxRoom: "10px 16px 4px"
 		};
 	}
 	var sendTiming$1 = {
