@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.28.3
+// @version      1.28.4
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -1641,6 +1641,9 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			if (search) search.focus();
 		}
 	};
+	function failedLine(answer, drafting) {
+		return answer?.failed && !drafting ? answer.failed.why : null;
+	}
 	function draftsPath(who) {
 		const q = [];
 		const add = (k, v) => {
@@ -1721,6 +1724,8 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		}
 		const j = r.job;
 		const sd = r.said;
+		const fl = r.failed;
+		const failedWhy = girl && fl ? str$4(fl.why)?.trim() : null;
 		const saidWords = girl && sd ? str$4(sd.thoughts)?.trim() : null;
 		return {
 			girl,
@@ -1734,6 +1739,10 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			drafting: r.drafting === true,
 			lastFrom: r.last_from === "him" || r.last_from === "her" ? r.last_from : null,
 			app: str$4(r.app)?.trim() ?? null,
+			failed: failedWhy ? {
+				at: str$4(fl.at) ?? "",
+				why: failedWhy
+			} : null,
 			job: j && str$4(j.kind) ? {
 				kind: str$4(j.kind),
 				stage: str$4(j.stage)?.trim() ?? null
@@ -1963,7 +1972,8 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 					drafting: false,
 					lastFrom: null,
 					app: null,
-					job: null
+					job: null,
+					failed: null
 				}, who);
 				this.answerLooks(key, asked, null);
 			}).finally(() => {
@@ -4190,7 +4200,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			box: {
 				show: false,
 				busy: false,
-				reimportWaits: true
+				reimportWaits: true,
+				over: false
 			}
 		};
 		cardKey = "";
@@ -4294,7 +4305,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				swallow(e);
 				taken = true;
 				if (justWent) return;
-				const busy = this.view.box.busy;
+				const busy = this.waits(true);
 				this.say(busy ? `Nothing was sent on ${this.page.name}. RizzBot is busy and its box still has your text: wait, or clear the box to send on ${this.page.name}.` : `Enter went to RizzBot, because its box had your text. Nothing was sent on ${this.page.name}.`);
 				if (busy) return;
 				wentAt = this.win.performance.now();
@@ -4781,9 +4792,14 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				if (this.menu?.getAttribute("data-open") === "1" && e.target !== this.boxHost) this.toggleMenu(false);
 			}, true);
 		}
+		waits(has) {
+			const b = this.view.box;
+			return b.busy && !(b.over && has);
+		}
 		press() {
-			if (!this.field || this.view.box.busy) return;
+			if (!this.field) return;
 			const text = this.field.value.trim();
+			if (this.waits(!!text)) return;
 			if (text) this.on.onAsk(text, this.level);
 			else this.on.onSuggest(this.level);
 		}
@@ -4853,18 +4869,21 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const going = this.view.card.kind === "drafts" && !!this.view.card.sending;
 			if (this.field.disabled !== going) this.field.disabled = going;
 			const has = !!this.field.value.trim();
-			const face = busy ? "busy" : has ? "send" : "suggest";
+			const waits = this.waits(has);
+			const over = busy && !waits;
+			const face = waits ? "busy" : has ? "send" : "suggest";
 			if (sug.getAttribute("data-face") !== face) {
 				sug.setAttribute("data-face", face);
 				sug.textContent = "";
-				if (busy) sug.append(this.spinner());
+				if (waits) sug.append(this.spinner());
 				else if (has) sug.append(this.icon("up", "up"), this.el("span", void 0, "Send"));
 				else sug.append(this.icon("spark"), this.el("span", void 0, "Suggest"));
 				sug.setAttribute("aria-label", has ? "send to RizzBot" : "Suggest the next line");
-				sug.title = has ? "send to RizzBot (enter)" : "Suggest the next line";
 			}
-			sug.disabled = busy;
-			this.row2?.classList.toggle("dimmed", busy);
+			const title = !has ? "Suggest the next line" : over ? "send to RizzBot: the draft being written stops, and RizzBot answers this (enter)" : "send to RizzBot (enter)";
+			if (sug.title !== title) sug.title = title;
+			sug.disabled = waits;
+			this.row2?.classList.toggle("dimmed", waits);
 			if (this.reimportItem && this.reimportItem.disabled !== this.view.box.reimportWaits) this.reimportItem.disabled = this.view.box.reimportWaits;
 			const err = this.boxErr;
 			const line = this.boxError ?? this.note;
@@ -5028,7 +5047,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 	var HIDDEN_BOX = {
 		show: false,
 		busy: false,
-		reimportWaits: true
+		reimportWaits: true,
+		over: false
 	};
 	var NOTHING = {
 		card: { kind: "none" },
@@ -5064,7 +5084,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		const box = {
 			show: true,
 			busy,
-			reimportWaits: busy || s.reimporting
+			reimportWaits: busy || s.reimporting,
+			over: s.drafting && !s.sending && !s.starting
 		};
 		if (s.sending && s.shown) return {
 			card: {
@@ -5631,6 +5652,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				offer: o,
 				answer,
 				drafting,
+				starting: !!open && starting.has(open),
 				sending: mine ? {
 					line: mine.line,
 					done: mine.done,
@@ -5644,7 +5666,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				reimporting: false
 			}), {
 				card: note && note.set === answer?.drafts?.id ? note.text : null,
-				box: open ? boxError.get(open) ?? null : null
+				box: open ? boxError.get(open) ?? failedLine(answer, drafting) ?? null : null
 			}, open, th?.detailAt ? th.nodes.size > 0 : null);
 		}
 		const refresh = () => {
@@ -5701,9 +5723,11 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				const until = Date.now() + stopTiming$1.startWaitMs;
 				while (starting.has(open) && Date.now() < until) await new Promise((r) => win.setTimeout(r, 150));
 				const stopped = await stopDraft(createApi(host), who);
+				if (stopping.get(open) !== 0) return;
 				stopping.set(open, Date.now());
 				drafts.runOver(key(open), who, stopped ? "stopped" : "other");
 			} catch (e) {
+				if (stopping.get(open) !== 0) return;
 				stopping.delete(open);
 				boxError.set(open, e instanceof Error ? e.message : "RizzBot could not be reached. Try again.");
 			} finally {
@@ -10135,6 +10159,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				offer: o,
 				answer,
 				drafting,
+				starting: !!open && starting.has(open),
 				sending: mine ? {
 					line: mine.line,
 					done: mine.done,
@@ -10148,7 +10173,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				reimporting: !!open && (addingNow !== null || reading.has(open) || importing.has(open))
 			}), {
 				card: note && note.set === answer?.drafts?.id ? note.text : null,
-				box: open ? boxError.get(open) ?? stopped.get(open) ?? null : null
+				box: open ? boxError.get(open) ?? failedLine(answer, drafting) ?? stopped.get(open) ?? null : null
 			}, open, open ? capture.hasMessages(open) : null);
 		}
 		function refresh() {
@@ -10204,9 +10229,11 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				const until = Date.now() + stopTiming.startWaitMs;
 				while (starting.has(open) && Date.now() < until) await new Promise((r) => win.setTimeout(r, 150));
 				const stopped = await stopDraft(createApi(host), who);
+				if (stopping.get(open) !== 0) return;
 				stopping.set(open, Date.now());
 				drafts.runOver(open, who, stopped ? "stopped" : "other");
 			} catch (e) {
+				if (stopping.get(open) !== 0) return;
 				stopping.delete(open);
 				boxError.set(open, e instanceof Error ? e.message : "RizzBot could not be reached. Try again.");
 			} finally {
