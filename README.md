@@ -1,12 +1,12 @@
 # RizzBot Connect
 
-One userscript that brings girls into [RizzBot](https://rizzbotproject.vercel.app) from the sites you use in your browser, **Instagram** and **Tinder**, keeps her chat in RizzBot up to date by itself, and puts her drafts inside the chat on both.
+One userscript that brings girls into [RizzBot](https://rizzbotproject.vercel.app) from the sites you use in your browser, **Instagram** and **Tinder**, keeps her chat in RizzBot up to date by itself, and puts her drafts inside the chat on both. On **Google Messages for web** it does the same inside a texts chat that you link to a girl.
 
 ## Install
 
 1. Install [Tampermonkey](https://www.tampermonkey.net/). In Chrome, open Extensions, Tampermonkey, Details and turn on **Allow user scripts**.
 2. Install the script: **[rizzbot-connect.user.js](https://github.com/rizzbotdev/rizzbot-connect/releases/latest/download/rizzbot-connect.user.js)**. Tampermonkey shows its install page; press Install.
-3. Open Instagram and press **Connect RizzBot**, or open a chat on Tinder and press **Connect** in the row above the message field (or use Tampermonkey's menu, Connect to RizzBot). Sign in to RizzBot if asked, press **Connect this browser**, and close the tab.
+3. Open Instagram and press **Connect RizzBot**, or open a chat on Tinder and press **Connect** in the row above the message field (or use Tampermonkey's menu, Connect to RizzBot). On Google Messages, open a chat and press **Connect** in it. Sign in to RizzBot if asked, press **Connect this browser**, and close the tab.
 
 It updates itself: Tampermonkey checks this repo's latest release and installs a newer version on its own.
 
@@ -50,6 +50,18 @@ What it does on Instagram: it reads what Instagram's own page loads (her profile
 - **Re-import her profile**, in the answer level menu of RizzBot's box, brings a girl who is already in RizzBot in again with her whole profile.
 
 What it does on Tinder: it reads what Tinder's own page already loaded. It never sends Tinder a request of its own and never touches your Tinder login. It presses two things of Tinder's, each only when you pressed a button of RizzBot's: its Send button when you press Send on a draft, and its own link to her profile when you press Import or Re-import her profile.
+
+## Google Messages
+
+On [messages.google.com/web](https://messages.google.com/web), in a texts chat (SMS or RCS) that you link to a girl in RizzBot, you get the same drafts card and RizzBot box as in her Instagram chat.
+
+- **Who is she?** A chat with a person that RizzBot does not know shows one row: **Who is Mia in RizzBot?** with **Link her**. The press opens a card with your girls (the likely ones first, then everyone, with a search) and two more choices: **Add her without a profile** adds her to RizzBot from this chat, and **Not a girl** hides the row for that chat in this browser. To take a **Not a girl** back, open that chat and use Tampermonkey's menu: **Ask again who Mia is**. A group, a short code (a sender of 3 to 6 digits) or a chat with no message field never asks.
+- **A linked chat** has her drafts in a card after the newest message, each with **Send**, and the red **RizzBot box** above the page's own field. The box's level menu has **Not Mia?** to link the chat to another girl.
+- **Send** on a draft sends it for you, one bubble after the other. Each bubble waits until your phone has confirmed the one before, so there is about a second between two bubbles. If the card says to reload the page, reload it once and press Send again: nothing was sent.
+- **Her chat syncs by itself** from the messages on the page: whenever a message shows (hers, yours, one from your phone), RizzBot gets it. Google Messages keeps only the newest messages on the page. To bring older ones into RizzBot, scroll up in the chat. Text only: a picture or sticker with no words is left out.
+- **One thing to check.** Rarely RizzBot is not sure about a sync (it would move a gap you set, or bring back a message you deleted). Then a window opens over the chat with **Review in RizzBot** and **Later**, and one row with **Review** stands in place of her drafts until you have looked at it. When you come back to the tab, the chat syncs again by itself.
+
+What it does on Google Messages: it reads the chat as the page draws it. It never sends Google a request of its own and never scrolls the chat by itself. It types into one field, the message field, and presses one thing of the page's, its Send button, and only when you press Send on a draft. The page takes a press on its Send only from a real mouse, so Connect makes its own press count as one; it changes nothing else of the page. Nothing of a chat that is not linked goes to RizzBot but its conversation id, its title and her number, to ask who she is.
 
 ## Where your data goes
 
