@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.29.0
+// @version      1.30.0
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -1780,17 +1780,6 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			we: str$4(g2?.we)?.trim() ?? null
 		} : null;
 	}
-	function readFollowUp(her, then) {
-		const h = str$4(her)?.trim();
-		const t = str$4(then)?.trim();
-		return h && t ? {
-			her: h,
-			then: t
-		} : {
-			her: null,
-			then: null
-		};
-	}
 	function readDrafts(raw) {
 		const r = raw ?? {};
 		const g = r.girl;
@@ -1808,7 +1797,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 					text: String(o.text),
 					grade: readGrade(o.grade),
 					why: str$4(o.why)?.trim() ?? null,
-					...readFollowUp(o.her, o.then)
+					then: str$4(o.then)?.trim() ?? null
 				}] : [];
 			});
 			const rt = d.replies_to;
@@ -2767,6 +2756,114 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 	function girlUrl$2(origin, slug) {
 		return `${origin}/chats/${encodeURIComponent(slug)}`;
 	}
+	var isPace = (v) => v === "instant" || v === "typed";
+	var isSendMode = (v) => v === "auto" || isPace(v);
+	var autoTiming = { hotMs: 3e5 };
+	function paceFor(mode, last, now) {
+		if (mode !== "auto") return mode;
+		return last !== null && now - last < autoTiming.hotMs ? "typed" : "instant";
+	}
+	var typing = {
+		rnd: Math.random,
+		speed: 1,
+		keyMs: 100,
+		twinFactor: .7,
+		wordKeys: 1.2,
+		pauseKeys: 2,
+		thinkOdds: .04,
+		thinkKeys: 4.7,
+		bubbleKeys: 4,
+		bubbleSpread: .25
+	};
+	var key = () => typing.keyMs / typing.speed;
+	function keysOf(text) {
+		const S = Intl.Segmenter;
+		if (S) try {
+			return Array.from(new S(void 0, { granularity: "grapheme" }).segment(text), (s) => s.segment);
+		} catch {}
+		return Array.from(text);
+	}
+	function keyDelay(prev, next) {
+		const r = typing.rnd;
+		const k = key();
+		let ms = k * (.45 + .55 * (r() + r()));
+		if (prev === next) ms *= typing.twinFactor;
+		if (/^\s$/.test(prev)) ms += k * typing.wordKeys * r();
+		else if (/^[,.!?;:]$/.test(prev)) ms += k * typing.pauseKeys * (.4 + r());
+		if (r() < typing.thinkOdds) ms += k * typing.thinkKeys * (.5 + r());
+		return Math.round(ms);
+	}
+	function pause(win, doc, ms) {
+		if (doc.hidden) return Promise.resolve();
+		return new Promise((resolve) => {
+			let done = false;
+			let timer = 0;
+			const end = () => {
+				if (done) return;
+				done = true;
+				win.clearTimeout(timer);
+				doc.removeEventListener("visibilitychange", seen);
+				resolve();
+			};
+			const seen = () => {
+				if (doc.hidden) end();
+			};
+			doc.addEventListener("visibilitychange", seen);
+			timer = win.setTimeout(end, ms);
+		});
+	}
+	function handIn(doc, field) {
+		const IN_FIELD = new Set([
+			"ArrowLeft",
+			"ArrowRight",
+			"ArrowUp",
+			"ArrowDown",
+			"Home",
+			"End",
+			"PageUp",
+			"PageDown",
+			"Backspace",
+			"Delete",
+			"Tab",
+			"Unidentified",
+			"Process",
+			"Dead"
+		]);
+		const seen = {
+			any: false,
+			enter: false,
+			reset: () => {
+				seen.any = false;
+				seen.enter = false;
+			},
+			end: () => {
+				doc.removeEventListener("pointerdown", mark, true);
+				doc.removeEventListener("keydown", mark, true);
+			}
+		};
+		function mark(e) {
+			const f = field();
+			const at = e.target;
+			if (!e.isTrusted || !f || !at || typeof at.nodeType !== "number" || !(at === f || f.contains(at))) return;
+			if (e.type === "keydown") {
+				const k = e;
+				if (k.key === "Enter" && !k.shiftKey && !k.isComposing && k.keyCode !== 229) {
+					seen.enter = true;
+					seen.any = true;
+					return;
+				}
+				if (k.ctrlKey || k.altKey || k.metaKey) return;
+				if (!(Array.from(k.key).length === 1 || IN_FIELD.has(k.key))) return;
+			}
+			seen.any = true;
+		}
+		doc.addEventListener("pointerdown", mark, true);
+		doc.addEventListener("keydown", mark, true);
+		return seen;
+	}
+	function bubbleDelay() {
+		return Math.round(key() * typing.bubbleKeys * (1 - typing.bubbleSpread + 2 * typing.bubbleSpread * typing.rnd()));
+	}
 	function normalizeQuote(s) {
 		return s.toLowerCase().replace(/[‘’‚‛]/g, "'").replace(/[“”„‟]/g, "\"").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
 	}
@@ -2879,6 +2976,26 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		footKnownMs: 4e3,
 		enterGraceMs: 1500
 	};
+	var PACES = [
+		{
+			id: "auto",
+			label: "Auto",
+			about: "Types it out when the chat was active in the last few minutes. Sends at once when it is quiet.",
+			icon: "activity"
+		},
+		{
+			id: "typed",
+			label: "Typing",
+			about: "Always types it out key by key. She sees you typing.",
+			icon: "keyboard"
+		},
+		{
+			id: "instant",
+			label: "Instant",
+			about: "Always sends at once.",
+			icon: "zap"
+		}
+	];
 	var LEVELS = [
 		{
 			id: "fast",
@@ -2930,10 +3047,15 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		noReply: svg("<path d=\"M20.5 14.9A9 9 0 0 0 9.1 3.5\"/><path d=\"m2 2 20 20\"/><path d=\"M5.6 5.6C3 8.3 2.2 12.5 4 16l-2 6 6-2c3.4 1.8 7.6 1.1 10.3-1.7\"/>"),
 		heart: svg("<path d=\"M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z\"/>", "currentColor"),
 		clock: svg("<circle cx=\"12\" cy=\"12\" r=\"10\"/><polyline points=\"12 6 12 12 16 14\"/>"),
+		activity: svg("<path d=\"M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2\"/>"),
+		zap: svg("<path d=\"M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z\"/>"),
+		keyboard: svg("<path d=\"M10 8h.01\"/><path d=\"M12 12h.01\"/><path d=\"M14 8h.01\"/><path d=\"M16 12h.01\"/><path d=\"M18 8h.01\"/><path d=\"M6 8h.01\"/><path d=\"M7 16h10\"/><path d=\"M8 12h.01\"/><rect width=\"20\" height=\"16\" x=\"2\" y=\"4\" rx=\"2\"/>"),
 		retry: svg("<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/><path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/><path d=\"M8 16H3v5\"/>")
 	};
 	var CSS$1 = `
 :host { all: initial; display: block; }
+/* the box's tag reaches up out of the box, over the chat above it: the box is drawn over what comes before it */
+:host([data-part="box"]) { position: relative; z-index: 1; }
 * { box-sizing: border-box; }
 .wrap { container-type: inline-size; font: 14px/1.5 "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: hsl(220 14% 93%); -webkit-font-smoothing: antialiased; text-align: left;
   --round: Regola, "Gotham Rounded", ui-rounded, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --green: linear-gradient(135deg, hsl(152 65% 34%), hsl(160 70% 28%)); }
@@ -2957,7 +3079,7 @@ svg { width: 16px; height: 16px; flex: none; display: block; }
 /* ---- the card: as wide as its longest draft, at most 60% of the chat, on his side ---- */
 .block { padding: var(--card-room, 10px 0 12px); display: flex; justify-content: flex-end; }
 /* a chat with no message yet has no message list: the card sits just above the box instead */
-.wrap[data-foot="1"] .block { padding: 6px 16px 4px; }
+.wrap[data-foot="1"] .block { padding: 6px 16px 12px; }
 .card { width: fit-content; min-width: min(100%, 300px); max-width: 60%; background: #0e0e11; border: 1px solid #222228; border-radius: 16px; padding: 6px; box-shadow: 0 10px 30px rgb(0 0 0 / .45); display: flex; flex-direction: column; }
 @container (max-width: 640px) { .card { max-width: 100%; } }
 .bar, .talk, .err { width: 0; min-width: 100%; }
@@ -2979,7 +3101,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .bubs { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding-left: 14px; overflow: clip; overflow-clip-margin: 12px; }
 .bub { position: relative; z-index: 2; max-width: 100%; background: var(--green); color: #fff; border-radius: 16px 16px 2px 16px; padding: 8px 12px; font: var(--bub-font, 16px/21px var(--round)); white-space: pre-wrap; overflow-wrap: anywhere; }
 .bub.gone { opacity: .5; }
-.bub.her { background: hsl(240 6% 15%); color: hsl(220 14% 90% / .85); border-radius: 16px 16px 16px 2px; align-self: flex-start; max-width: 85%; z-index: auto; }
 /* the hover cards: RizzBot's popover. Hover only: a press never pins one. As on her page, the grade's opens
    under the grade, right edges level; the info card opens to the LEFT of the info button, level with it, in the
    free space beside the card (so neither covers the line it is about).
@@ -3012,7 +3133,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .pop b { font-weight: 600; }
 
 /* a follow-up (web/app/globals.css .fu-*): the follow-up bubble IS the sliver peeking out from behind the
-   draft's last bubble; a press floats it down into its own place while her likely reply flows in above it */
+   draft's last bubble; a press floats it down into its own place while "your next move" flows in above it */
 .fu-zone { position: absolute; left: 0; right: 0; top: 50%; bottom: -10px; z-index: 3; cursor: pointer; }
 .fu-reveal { --fu-ease: cubic-bezier(0.32, 0.72, 0, 1); display: grid; grid-template-rows: 0fr; transition: grid-template-rows 300ms var(--fu-ease); align-self: stretch; }
 .fu-reveal[data-open="true"] { grid-template-rows: 1fr; }
@@ -3112,15 +3233,36 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .cbox textarea::placeholder { color: hsl(350 45% 78% / .5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cbox textarea:disabled { opacity: .5; cursor: default; }
 .cbox .r2 { margin-top: 4px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid hsl(350 89% 60% / .16); padding: 6px; }
-.cbox .r2.dimmed { opacity: .7; }
+/* (the row's controls are dimmed, never the row: an opacity on the row would shut its menus into a layer of their
+   own, see-through and under the box's tag, as they were while a draft was being written, 2026-12-18) */
+.cbox .r2.dimmed > .l > button, .cbox .r2.dimmed > .r > button { opacity: .7; }
+/* a line is going out to her (typed out, or at once): the whole box is shut until it is sent. Grey, no colour left in it, nothing in it
+   takes a press, and a spinner stands where his words would start (nothing moves: the box keeps its size) */
+.cbox { transition: border-color .2s, background .2s, box-shadow .15s; }
+.cbox.away { border-color: hsl(240 6% 30%); background: hsl(240 6% 9%); cursor: default; }
+.cbox.away .tag { background: hsl(240 5% 34%); color: rgb(255 255 255 / .85); }
+.cbox.away .r1, .cbox.away .r2 { pointer-events: none; }
+.cbox.away .r2 { border-top-color: hsl(240 6% 30% / .5); }
+.cbox.away .r2 > .l > button, .cbox.away .r2 > .r > button { opacity: .45; filter: grayscale(1); }
+.cbox.away .sug { background: hsl(240 5% 34%); }
+.cbox.away textarea::placeholder { color: hsl(240 6% 66% / .85); }
+.cbox.away textarea:disabled { opacity: 1; color: hsl(240 6% 66% / .6); }
+.cbox .r1 > .spin { display: none; margin: 10px 0 0 8px; color: hsl(240 6% 66%); }
+.cbox.away .r1 > .spin { display: block; }
 .cbox .l, .cbox .r { display: flex; align-items: center; gap: 4px; min-width: 0; position: relative; }
-.lvl, .open { display: flex; height: 28px; flex: none; align-items: center; gap: 4px; border-radius: 8px; border: 0; background: none; padding: 0 8px; font-size: 12px; color: hsl(240 6% 66%); transition: background .15s, color .15s; }
-.lvl:hover, .lvl[aria-expanded="true"], .open:hover { background: rgb(255 255 255 / .05); color: hsl(220 14% 93%); }
-.lvl[data-level="deep"] { color: #c4b5fd; }
-.lvl[data-level="fast"] { color: #7dd3fc; }
-.lvl span, .open span { font-weight: 500; }
-.lvl svg { width: 14px; height: 14px; }
-.lvl .c svg, .open svg { width: 12px; height: 12px; opacity: .6; }
+.lvl, .open, .pace { display: flex; height: 28px; flex: none; align-items: center; gap: 4px; border-radius: 8px; border: 0; background: none; padding: 0 8px; font-size: 12px; color: hsl(240 6% 66%); transition: background .15s, color .15s; }
+.lvl:hover, .lvl[aria-expanded="true"], .open:hover, .pace:hover, .pace[aria-expanded="true"] { background: rgb(255 255 255 / .05); color: hsl(220 14% 93%); }
+/* the two settings, one shape (the owner's picks, 2026-12-18): an icon that says which setting it is, its value,
+   a small arrow. No name beside the value (it is the menu's heading and the pill's title), no border and no fill;
+   a soft ground, close around it, only under the pointer and while its menu is open */
+.lvl, .pace { gap: 5px; padding: 0 7px; border-radius: 7px; }
+.lvl .v, .pace .v { font-weight: 600; color: hsl(220 14% 93%); }
+.lvl[data-level="deep"], .lvl[data-level="deep"] .v { color: #c4b5fd; }
+.lvl[data-level="fast"], .lvl[data-level="fast"] .v { color: #7dd3fc; }
+.open span { font-weight: 500; }
+.lvl svg, .pace svg { width: 14px; height: 14px; }
+.pace[data-pace="typed"], .pace[data-pace="typed"] .v { color: #86efac; }
+.lvl .c svg, .pace .c svg, .open svg { width: 12px; height: 12px; opacity: .6; }
 .open img { width: 14px; height: 14px; border-radius: 50%; display: block; }
 /* a narrow chat (a phone): the bottom row keeps inside the box. Under about 370 px Suggest stuck out of it and "Open in
    RizzBot" ran under Suggest. Suggest and the level never give way; "Open in RizzBot" does, its words first (the
@@ -3129,7 +3271,10 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .open { flex: 0 1 auto; min-width: 0; }
 .open span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @container (max-width: 390px) { .open span { display: none; } }
-.menu { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 14; width: 256px; max-width: calc(100cqw - 44px); background: hsl(240 8% 6.5%); border: 1px solid hsl(240 6% 15%); border-radius: 10px; padding: 4px; box-shadow: 0 12px 32px rgb(0 0 0 / .6); display: none; flex-direction: column; }
+@container (max-width: 470px) { .paced ~ .r .open span { display: none; } }
+@container (max-width: 350px) { .paced .lvl .c, .paced .pace .c { display: none; } }
+.menu .h { padding: 6px 8px 4px; font-size: 11px; font-weight: 600; letter-spacing: .03em; color: hsl(240 6% 66%); }
+.menu { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 14; width: 256px; max-width: calc(100cqw - 44px); background: hsl(240 7% 9%); border: 0; border-radius: 10px; padding: 4px; box-shadow: 0 12px 32px rgb(0 0 0 / .6); display: none; flex-direction: column; }
 .menu[data-open="1"] { display: flex; }
 .menu button { display: flex; align-items: flex-start; gap: 10px; border: 0; background: none; border-radius: 6px; padding: 8px; text-align: left; color: hsl(220 14% 93%); }
 .menu button:hover { background: hsl(240 6% 15%); }
@@ -3151,6 +3296,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 	var NUDGE_PX = 2;
 	var JUST_OPENED_MS = 2e3;
 	var NOTE_MS = 7e3;
+	var QUICK_PUTBACKS = 3;
 	var InChat = class {
 		doc;
 		win;
@@ -3174,6 +3320,11 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		openFollow = new Set();
 		measures = [];
 		level = "normal";
+		pace = "auto";
+		paceBtn = null;
+		paceMenu = null;
+		paceItems = new Map();
+		cbox = null;
 		cardError = null;
 		boxError = null;
 		note = null;
@@ -3186,6 +3337,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		row2 = null;
 		boxErr = null;
 		wasCard = false;
+		wasBox = false;
 		watching = false;
 		typing = false;
 		boxRoot = null;
@@ -3221,6 +3373,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				if (this.popKey && !e.composedPath().includes(this.cardHost)) this.setPop(null);
 			}, true);
 			[this.boxHost, this.boxWrap, this.boxRoot] = this.shadow("box");
+			for (const wrap of [this.cardWrap, this.boxWrap]) wrap.addEventListener("mousedown", (e) => {
+				if (this.view.card.kind === "drafts" && this.view.card.sending) e.preventDefault();
+			});
 			this.dress();
 			this.buildBox();
 			this.guardKeys();
@@ -3244,7 +3399,10 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				if (e.target === this.boxHost || e.composedPath().includes(this.boxHost)) {
 					if (e.key === "Escape") {
 						e.stopPropagation();
-						if (e.type === "keydown") this.toggleMenu(false);
+						if (e.type === "keydown") {
+							this.toggleMenu(false);
+							this.togglePaceMenu(false);
+						}
 						return;
 					}
 					e.stopImmediatePropagation();
@@ -3386,6 +3544,37 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			this.level = next;
 			this.drawLevel();
 		}
+		setPace(pace) {
+			const next = isSendMode(pace) ? pace : "auto";
+			if (next === this.pace) return;
+			this.pace = next;
+			this.drawPace();
+		}
+		drawPace() {
+			const b = this.paceBtn;
+			if (!b) return;
+			const cur = PACES.find((p) => p.id === this.pace);
+			b.textContent = "";
+			b.setAttribute("data-pace", cur.id);
+			b.setAttribute("aria-label", `how a draft is sent: ${cur.label}`);
+			b.append(this.icon("keyboard"), this.el("span", "v", cur.label), this.icon("chev", "c"));
+			for (const [id, row] of this.paceItems) {
+				const tick = Array.from(row.children).find((c) => c.classList.contains("tick"));
+				if (id === this.pace && !tick) row.append(this.icon("check", "tick"));
+				else if (id !== this.pace && tick) tick.remove();
+			}
+		}
+		togglePaceMenu(open = this.paceMenu?.getAttribute("data-open") !== "1") {
+			if (!this.paceMenu || !this.paceBtn) return;
+			if (open) {
+				this.toggleMenu(false);
+				const x = this.paceBtn.offsetLeft;
+				this.paceMenu.style.left = `${x}px`;
+				this.paceMenu.style.maxWidth = `calc(100cqw - 44px - ${x}px)`;
+			}
+			this.paceMenu.setAttribute("data-open", open ? "1" : "0");
+			this.paceBtn.setAttribute("aria-expanded", String(open));
+		}
 		boxText() {
 			return this.field?.value ?? "";
 		}
@@ -3498,11 +3687,11 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (d.hold) card.append(this.holdRow(d.hold));
 			const pending = d.grading;
 			d.lines.forEach((line, i) => card.append(this.row(d, line, v.sending, pending, i === d.lines.length - 1)));
-			const side = v.sending ? `sending ${Math.min(v.sending.done + 1, v.sending.of)} of ${v.sending.of}` : v.working ? v.working : pending && !d.lines.every((l) => l.grade) ? "grading" : null;
+			const side = v.sending ? `${v.sending.typed ? "typing" : "sending"} ${Math.min(v.sending.done + 1, v.sending.of)} of ${v.sending.of}` : v.working ? v.working : pending && !d.lines.every((l) => l.grade) ? "grading" : null;
 			const sideEl = () => {
 				const s = this.el("span", "side");
 				s.append(this.spinner(), this.doc.createTextNode(side));
-				const stop = !v.sending && v.working ? this.stopButton(v.stopping) : null;
+				const stop = v.sending ? v.sending.typed ? this.sendStop(!!v.sending.stopping) : null : v.working ? this.stopButton(v.stopping) : null;
 				if (stop) s.append(stop);
 				return s;
 			};
@@ -3558,6 +3747,19 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			} else b.textContent = "Stop";
 			return b;
 		}
+		sendStop(stopping) {
+			const onStop = this.on.onStopSend?.bind(this.on);
+			if (!onStop) return null;
+			const b = this.button("stop", stopping ? "stopping the line" : "stop typing the line", () => {
+				if (!b.disabled) onStop();
+			});
+			b.title = stopping ? "Stopping" : "Stop typing";
+			if (stopping) {
+				b.disabled = true;
+				b.append(this.spinner());
+			} else b.textContent = "Stop";
+			return b;
+		}
 		holdRow(h) {
 			const { icon, tone } = HOLD$1[h.kind];
 			const row = this.el("div", "hold");
@@ -3594,7 +3796,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const bubs = this.el("div", "bubs");
 			const drawn = bubblesOf(line.text).map((b, j) => this.el("div", `bub${busy && j < sending.done ? " gone" : ""}`, b));
 			bubs.append(...drawn);
-			if (line.her && line.then && drawn.length) this.followUp(bubs, drawn[drawn.length - 1], `${d.id}:${line.index}`, line.her, line.then);
+			if (line.then && drawn.length) this.followUp(bubs, drawn[drawn.length - 1], `${d.id}:${line.index}`, line.then);
 			row.append(ctl, bubs);
 			if (line.grade) {
 				const hex = CHESS_HEX[line.grade.rating] ?? "#a1a1aa";
@@ -3635,14 +3837,13 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			this.popKey = key;
 			for (const p of Array.from(this.cardWrap.querySelectorAll(".pop"))) p.classList.toggle("tapped", !!key && p.getAttribute("data-pop") === key);
 		}
-		followUp(bubs, anchor, key, her, then) {
-			const lines = (t) => t.split("\n").map((b) => b.trim()).filter(Boolean);
-			const thenLines = lines(then);
+		followUp(bubs, anchor, key, then) {
+			const thenLines = then.split("\n").map((b) => b.trim()).filter(Boolean);
 			if (!thenLines.length) return;
 			const reveal = this.el("div", "fu-reveal still");
 			const inner = this.el("div");
 			const flow = this.el("div", "fu-flow");
-			flow.append(this.el("div", "fu-if", "if she says"), ...lines(her).map((b) => this.el("div", "bub her", b)));
+			flow.append(this.el("div", "fu-if", "your next move"));
 			const rowEl = this.el("div", "fu-row");
 			const f = this.el("div", "bub fu-then");
 			f.setAttribute("role", "button");
@@ -3654,7 +3855,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const set = (open) => {
 				reveal.setAttribute("data-open", String(open));
 				f.setAttribute("aria-expanded", String(open));
-				f.setAttribute("aria-label", open ? "hide her likely reply and your next message" : "show her likely reply and your next message");
+				f.setAttribute("aria-label", open ? "hide your next move" : "show your next move");
 			};
 			set(this.openFollow.has(key));
 			const toggle = () => {
@@ -3715,7 +3916,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const ta = this.el("textarea");
 			ta.rows = 1;
 			ta.setAttribute("aria-label", "message to RizzBot");
-			ta.placeholder = "to RizzBot: ask anything, tweak a line, or press Suggest";
+			ta.placeholder = `to RizzBot: ask anything, tweak a line, or press ${pressWord(this.view.card.kind)}`;
 			ta.addEventListener("input", () => {
 				this.boxResized(() => {
 					const grew = this.grow();
@@ -3723,13 +3924,17 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				});
 			});
 			this.field = ta;
-			r1.append(ta);
+			this.cbox = box;
+			r1.append(this.spinner(), ta);
 			const tag = this.el("span", "tag", "to RizzBot");
 			tag.setAttribute("aria-hidden", "true");
 			const r2 = this.el("div", "r2");
 			this.row2 = r2;
 			const left = this.el("div", "l");
-			const lvl = this.button("lvl", "answer level", () => this.toggleMenu());
+			const lvl = this.button("lvl", "answer level", () => {
+				this.togglePaceMenu(false);
+				this.toggleMenu();
+			});
 			lvl.title = "how hard RizzBot thinks";
 			this.lvl = lvl;
 			const menu = this.el("div", "menu");
@@ -3741,9 +3946,37 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			logo.src = LOGO;
 			logo.alt = "";
 			open.append(logo, this.el("span", void 0, "Open in RizzBot"), this.icon("out"));
-			left.append(lvl, menu, open);
+			left.append(lvl, menu);
+			const onPace = this.on.onPace?.bind(this.on);
+			if (onPace) {
+				const pace = this.button("pace", "", () => this.togglePaceMenu());
+				pace.title = "how a draft is sent";
+				this.paceBtn = pace;
+				const pm = this.el("div", "menu pmenu");
+				pm.setAttribute("role", "menu");
+				pm.append(this.el("div", "h", "How a draft is sent"));
+				for (const p of PACES) {
+					const row = this.button("", p.label, () => {
+						this.pace = p.id;
+						onPace(p.id);
+						this.drawPace();
+						this.togglePaceMenu(false);
+					});
+					row.setAttribute("role", "menuitem");
+					const words = this.el("span", "words");
+					words.append(this.el("b", void 0, p.label), this.el("small", void 0, p.about));
+					row.append(this.icon(p.icon), words);
+					pm.append(row);
+					this.paceItems.set(p.id, row);
+				}
+				this.paceMenu = pm;
+				left.classList.add("paced");
+				left.append(pace, pm);
+				this.drawPace();
+			}
 			const right = this.el("div", "r");
-			const sug = this.button("sug", "Suggest the next line", () => this.press());
+			right.append(open);
+			const sug = this.button("sug", this.view.card.kind === "drafts" ? "Reroll: three new drafts" : "Suggest the next line", () => this.press());
 			this.sug = sug;
 			right.append(sug);
 			r2.append(left, right);
@@ -3757,8 +3990,15 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			this.dockWrap = dockWrap;
 			this.boxWrap.append(dockWrap);
 			this.drawLevel();
+			const fold = () => {
+				if (this.menu?.getAttribute("data-open") === "1") this.toggleMenu(false);
+				if (this.paceMenu?.getAttribute("data-open") === "1") this.togglePaceMenu(false);
+			};
 			this.doc.addEventListener("pointerdown", (e) => {
-				if (this.menu?.getAttribute("data-open") === "1" && e.target !== this.boxHost) this.toggleMenu(false);
+				if (e.target !== this.boxHost && !e.composedPath().includes(this.boxHost)) fold();
+			}, true);
+			this.boxWrap.addEventListener("pointerdown", (e) => {
+				if (!e.target?.closest?.(".menu, .lvl, .pace")) fold();
 			}, true);
 		}
 		waits(has) {
@@ -3790,7 +4030,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			this.lvl.textContent = "";
 			this.lvl.setAttribute("data-level", cur.id);
 			this.lvl.setAttribute("aria-label", `answer level: ${cur.label}`);
-			this.lvl.append(this.icon(cur.icon), this.el("span", void 0, cur.label), this.icon("chev", "c"));
+			this.lvl.append(this.icon(cur.icon), this.el("span", "v", cur.label), this.icon("chev", "c"));
 			const relink = this.on.onRelink?.bind(this.on);
 			const who = this.view.box.relink ?? null;
 			const reimport = this.on.onReimport?.bind(this.on);
@@ -3798,6 +4038,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (this.levelItems.size !== LEVELS.length || !Array.from(this.levelItems.values()).every((b) => b.parentNode === this.menu) || extras !== this.extrasFor) {
 				this.menu.textContent = "";
 				this.levelItems.clear();
+				this.menu.append(this.el("div", "h", "How hard RizzBot thinks"));
 				for (const l of LEVELS) {
 					const b = this.button("", l.label, () => {
 						this.level = l.id;
@@ -3876,17 +4117,33 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const has = !!this.field.value.trim();
 			const waits = this.waits(has);
 			const over = busy && !waits;
-			const face = waits ? "busy" : has ? "send" : "suggest";
+			const reroll = this.view.card.kind === "drafts";
+			const word = pressWord(this.view.card.kind);
+			const face = waits ? "busy" : has ? "send" : reroll ? "reroll" : "suggest";
+			const about = reroll ? "Reroll: three new drafts" : "Suggest the next line";
 			if (sug.getAttribute("data-face") !== face) {
 				sug.setAttribute("data-face", face);
 				sug.textContent = "";
 				if (waits) sug.append(this.spinner());
 				else if (has) sug.append(this.icon("up", "up"), this.el("span", void 0, "Send"));
-				else sug.append(this.icon("spark"), this.el("span", void 0, "Suggest"));
-				sug.setAttribute("aria-label", has ? "send to RizzBot" : "Suggest the next line");
+				else sug.append(this.icon(reroll ? "retry" : "spark"), this.el("span", void 0, word));
 			}
-			const title = !has ? "Suggest the next line" : over ? "send to RizzBot: the draft being written stops, and RizzBot answers this (enter)" : "send to RizzBot (enter)";
+			const label = has ? "send to RizzBot" : about;
+			if (sug.getAttribute("aria-label") !== label) sug.setAttribute("aria-label", label);
+			const title = !has ? about : over ? "send to RizzBot: the draft being written stops, and RizzBot answers this (enter)" : "send to RizzBot (enter)";
 			if (sug.title !== title) sug.title = title;
+			const typingOut = going && this.view.card.kind === "drafts" && !!this.view.card.sending?.typed;
+			if (this.cbox && this.cbox.classList.contains("away") !== going) {
+				this.cbox.classList.toggle("away", going);
+				this.cbox.setAttribute("aria-busy", String(going));
+				this.row2?.toggleAttribute("inert", going);
+				if (going) {
+					this.toggleMenu(false);
+					this.togglePaceMenu(false);
+				}
+			}
+			const hint = going ? `${typingOut ? "Typing" : "Sending"} to her on ${this.page.name}. Stay in this chat until it is sent.` : `to RizzBot: ask anything, tweak a line, or press ${word}`;
+			if (this.field.placeholder !== hint) this.field.placeholder = hint;
 			sug.disabled = waits;
 			this.row2?.classList.toggle("dimmed", waits);
 			if (this.reimportItem && this.reimportItem.disabled !== this.view.box.reimportWaits) this.reimportItem.disabled = this.view.box.reimportWaits;
@@ -3906,6 +4163,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				if (parts) this.cardHeight = 0;
 				if (this.boxHost.isConnected) this.boxHost.remove();
 				this.wasCard = false;
+				this.wasBox = false;
 				this.typing = false;
 				this.footFor = null;
 				if (parts && !this.telling) {
@@ -3958,8 +4216,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				if (!foot) {
 					this.footFor = null;
 					this.cardOn = true;
-					if (parts.log.nextSibling !== this.cardHost) {
-						parts.log.after(this.cardHost);
+					const anchor = parts.cardAfter ?? parts.log;
+					if (anchor.nextSibling !== this.cardHost) {
+						anchor.after(this.cardHost);
 						moved = true;
 						const first = this.cardPlacedFor !== parts.id;
 						this.cardPlacedFor = parts.id;
@@ -3984,6 +4243,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (moved && this.cardHost.isConnected) this.entranceOver();
 			if (moved && stick && parts?.scroller) this.page.toFoot(parts.scroller);
 			this.wasCard = this.cardHost.isConnected;
+			this.wasBox = this.boxHost.isConnected;
 		}
 		telling = false;
 		entranceOver() {
@@ -4017,11 +4277,17 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			this.watching = true;
 			this.field?.addEventListener("focus", () => this.typing = true);
 			let queued = false;
+			let quickLeft = QUICK_PUTBACKS;
 			const obs = new this.win.MutationObserver(() => {
+				if (quickLeft > 0 && (this.wasCard && !this.cardHost.isConnected || this.wasBox && !this.boxHost.isConnected)) {
+					quickLeft--;
+					this.place();
+				}
 				if (queued) return;
 				queued = true;
 				this.win.setTimeout(() => {
 					queued = false;
+					quickLeft = QUICK_PUTBACKS;
 					this.place();
 				}, 0);
 			});
@@ -4045,6 +4311,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		const t = (stage ?? "").trim();
 		if (!t || /^drafting( replies)?$/i.test(t)) return "Drafting replies";
 		return t.charAt(0).toUpperCase() + t.slice(1);
+	}
+	function pressWord(kind) {
+		return kind === "drafts" ? "Reroll" : "Suggest";
 	}
 	function workedWords(seconds) {
 		if (!seconds || seconds < 1) return "Why these";
@@ -4220,42 +4489,54 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		}) : new win.Event("input", { bubbles: true });
 		field.dispatchEvent(e);
 	}
+	function caretToEnd(doc, win, field) {
+		const sel = win.getSelection();
+		if (!sel) return;
+		const range = doc.createRange();
+		range.selectNodeContents(field);
+		range.collapse(false);
+		sel.removeAllRanges();
+		sel.addRange(range);
+	}
 	function typeInto$2(doc, win, field, text) {
 		field.focus();
-		const sel = win.getSelection();
-		if (sel) {
-			const range = doc.createRange();
-			range.selectNodeContents(field);
-			range.collapse(false);
-			sel.removeAllRanges();
-			sel.addRange(range);
-		}
+		caretToEnd(doc, win, field);
 		let took = false;
 		try {
 			took = doc.execCommand("insertText", false, text);
 		} catch {
 			took = false;
 		}
-		if (took && fieldText$1(field)) return;
+		if (took && fieldText$1(field)) return true;
 		field.textContent = text;
+		caretToEnd(doc, win, field);
 		typed(win, field, text, "insertText");
+		return false;
 	}
 	function emptyField$1(win, field) {
 		field.textContent = "";
 		typed(win, field, null, "deleteContentBackward");
 	}
+	function elsewhere(doc, field) {
+		const at = doc.activeElement;
+		return !!at && at !== doc.body && at !== field;
+	}
 	var hisIds = (p) => new Set(drawnMessages(p.log).filter((m) => m.from === "him" && m.raw).map((m) => m.raw));
-	async function sendBubbles$2(deps, bubbles, onStep) {
+	async function sendBubbles$2(deps, bubbles, onStep, how = {}) {
 		const caret = caretOutOf(deps.doc, () => chatParts$2(deps.doc, deps.win)?.field ?? null);
+		const hand = handIn(deps.doc, () => chatParts$2(deps.doc, deps.win)?.field ?? null);
 		try {
-			return await sendLine$2(deps, bubbles, onStep, caret.out);
+			return await sendLine$2(deps, bubbles, onStep, caret.out, how, hand);
 		} finally {
 			caret.out();
 			caret.end();
+			hand.end();
 		}
 	}
-	async function sendLine$2(deps, bubbles, onStep, caretOut) {
+	async function sendLine$2(deps, bubbles, onStep, caretOut, how, hand) {
 		const { doc, win } = deps;
+		const keyed = how.pace === "typed";
+		const stop = () => !!how.stop?.();
 		const parts = () => chatParts$2(doc, win);
 		const first = parts();
 		if (!first || first.id !== deps.conv) return {
@@ -4273,12 +4554,13 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (!field) return true;
 			const now = fieldText$1(field);
 			if (!now) return true;
-			if (!same$2(now, text)) return false;
+			if (!same$2(now, text) && !(keyed && plain$1(text).startsWith(plain$1(now)))) return false;
 			emptyField$1(win, field);
 			return until$3(win, () => !field.isConnected || fieldText$1(field) === "", sendTiming$2.clearMs);
 		};
 		const stillThere = " The words are still in the message field: delete them yourself.";
 		const mayHave = (i) => `Message ${i + 1} of ${of} may have gone out, but it did not show in the chat. Check the chat before you send anything else.`;
+		const hisHand = "The typing stopped: you clicked or typed in the message field.";
 		for (let i = 0; i < of; i++) {
 			const text = bubbles[i].trim();
 			const stopped = (why, unsure = false) => ({
@@ -4287,22 +4569,84 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				unsure,
 				why
 			});
+			if (stop()) return stopped(`Stopped. ${went(i)}`);
 			const t = parts();
 			if (!here(t)) return stopped(`You left her chat. ${went(i)}`);
 			if (fieldText$1(t.field)) return stopped(`The message field has your own text in it. Send or clear it first. ${went(i)}`);
+			if (keyed && i > 0 && elsewhere(doc, t.field)) return stopped(`The typing stopped: the caret is in another field. ${went(i)}`);
 			onStep({
 				n: i + 1,
 				of,
 				phase: "typing"
 			});
 			const before = hisIds(t);
-			typeInto$2(doc, win, t.field, text);
+			const keys = keyed && !doc.hidden ? keysOf(text) : [text];
+			let sofar = keys[0];
+			hand.reset();
+			let command = typeInto$2(doc, win, t.field, sofar);
 			if (!await until$3(win, () => {
 				const p = parts();
-				return here(p) && same$2(fieldText$1(p.field), text) && sendReady(sendButton$1(win, p));
+				return here(p) && same$2(fieldText$1(p.field), sofar) && sendReady(sendButton$1(win, p));
 			}, sendTiming$2.typeMs)) {
-				const out = await takeBack(text);
+				const out = await takeBack(sofar);
 				return stopped(`Google Messages did not take the text. ${went(i)}${out ? "" : stillThere}`);
+			}
+			for (let k = 1; k < keys.length; k++) {
+				await pause(win, doc, keyDelay(keys[k - 1], keys[k]));
+				const end = async (why) => {
+					const out = await takeBack(sofar);
+					return stopped(`${why} ${went(i)}${out ? "" : stillThere}`);
+				};
+				const p = parts();
+				if (here(p) && Array.from(hisIds(p)).some((id) => !before.has(id))) return stopped(mayHave(i), true);
+				if (hand.enter) return stopped(mayHave(i), true);
+				if (stop()) return end("Stopped.");
+				if (!here(p)) return end("You left her chat.");
+				if (!same$2(fieldText$1(p.field), sofar)) return end("The message field changed while the message was being typed.");
+				if (hand.any) return end(hisHand);
+				if (doc.activeElement !== p.field) {
+					const at = doc.activeElement;
+					if (at && at !== doc.body) return end("The typing stopped: the caret left the message field.");
+					p.field.focus();
+					caretToEnd(doc, win, p.field);
+					if (doc.activeElement !== p.field) return end("The typing stopped: the caret left the message field.");
+				}
+				const add = doc.hidden ? keys.slice(k).join("") : keys[k];
+				const next = sofar + add;
+				if (command) {
+					let took = false;
+					try {
+						took = doc.execCommand("insertText", false, add);
+					} catch {
+						took = false;
+					}
+					if (!took || !same$2(fieldText$1(p.field), next)) command = false;
+				}
+				if (!command && !same$2(fieldText$1(p.field), next)) {
+					p.field.textContent = next;
+					caretToEnd(doc, win, p.field);
+					typed(win, p.field, add, "insertText");
+				}
+				sofar = next;
+				if (sofar.length >= text.length) break;
+			}
+			if (keyed) {
+				if (!doc.hidden) await pause(win, doc, keyDelay(keys[keys.length - 1], ""));
+				const now = parts();
+				if (here(now) && Array.from(hisIds(now)).some((id) => !before.has(id))) return stopped(mayHave(i), true);
+				if (hand.enter) return stopped(mayHave(i), true);
+				if (!await until$3(win, () => {
+					const p = parts();
+					return here(p) && same$2(fieldText$1(p.field), text) && sendReady(sendButton$1(win, p));
+				}, sendTiming$2.typeMs)) {
+					const out = await takeBack(text);
+					return stopped(`Google Messages did not take the text. ${went(i)}${out ? "" : stillThere}`);
+				}
+			}
+			if (keyed && hand.enter) return stopped(mayHave(i), true);
+			if (keyed && (stop() || hand.any)) {
+				const out = await takeBack(text);
+				return stopped(`${stop() ? "Stopped." : hisHand} ${went(i)}${out ? "" : stillThere}`);
 			}
 			const ready = parts();
 			const send = here(ready) ? sendButton$1(win, ready) : null;
@@ -4338,12 +4682,13 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					const p = parts();
 					return !here(p) || !drawnMessages(p.log).some((m) => m.from === "him" && m.pending);
 				}, sendTiming$2.settleMs);
-				await sleep$2(win, sendTiming$2.gapMs);
+				await (keyed && !doc.hidden ? pause(win, doc, bubbleDelay()) : sleep$2(win, sendTiming$2.gapMs));
 			}
 		}
 		return { ok: true };
 	}
 	var LEVELS_KEY$2 = "gm.levels";
+	var PACES_KEY$1 = "gm.paces";
 	var STALE_KEY$2 = "gm.staleSets";
 	var STALE_SAID_KEY$2 = "gm.staleSaid";
 	var behindTiming$2 = { maxMs: 45e3 };
@@ -4393,6 +4738,23 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			return v && typeof v === "object" ? v : {};
 		};
 		const levelOf = (conv) => conv ? levels()[conv] ?? "normal" : "normal";
+		const paces = () => {
+			const v = host.get(PACES_KEY$1, {});
+			return v && typeof v === "object" ? v : {};
+		};
+		const paceOf = (conv) => {
+			const kept = conv ? paces()[conv] : void 0;
+			return kept === "typed" || kept === "instant" ? kept : "auto";
+		};
+		const lastAt = (conv) => {
+			const p = chatParts$2(doc, win);
+			let newest = null;
+			for (const m of p && p.id === conv ? drawnMessages(p.log) : []) {
+				const at = m.at ? Date.parse(m.at) : NaN;
+				if (!Number.isNaN(at) && (newest === null || at > newest)) newest = at;
+			}
+			return newest;
+		};
 		const inchat = new InChat(doc, win, {
 			onSend: (setId, line) => void runSend(setId, line),
 			onSuggest: (level) => void runStart(level, null),
@@ -4422,7 +4784,20 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				const slug = l ? drafts.get(key(l.parts.id))?.girl?.slug ?? l.girl.slug : null;
 				if (slug) host.openTab(girlUrl$2(createApi(host).origin, slug));
 			},
-			onStop: () => void runStop()
+			onStop: () => void runStop(),
+			onPace: (pace) => {
+				const open = openConv();
+				if (!open) return;
+				const all = { ...paces() };
+				if (pace === "auto") delete all[open];
+				else all[open] = pace;
+				host.set(PACES_KEY$1, all);
+			},
+			onStopSend: () => {
+				if (!sending || sending.stop) return;
+				sending.stop = true;
+				draw();
+			}
 		}, levelOf(boxOf), chatPage$2(doc, win, (p) => {
 			const s = deps.state(p);
 			return s.kind === "linked" || s.kind === "ask" || s.kind !== "none" && !createApi(host).connected();
@@ -4433,6 +4808,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				text: m.text
 			}] : []) : [];
 		}));
+		inchat.setPace(paceOf(boxOf));
 		function offerFor(o) {
 			if (!o || o.state.kind === "none") return { kind: "hidden" };
 			if (!createApi(host).connected()) return { kind: "connect" };
@@ -4509,7 +4885,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				sending: mine ? {
 					line: mine.line,
 					done: mine.done,
-					of: mine.of
+					of: mine.of,
+					typed: mine.typed,
+					stopping: mine.stop
 				} : null,
 				shown: mine ? mine.set : null,
 				staleSet: open ? stale.of(open) : null,
@@ -4548,7 +4926,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				draw();
 				await settle(open);
 				if (!deps.caughtUp(open) && !await deps.catchUp(open)) {
-					boxError.set(open, deps.syncNote(open) ?? "Her newest messages are not in RizzBot yet. Press Suggest again once the chat is synced.");
+					boxError.set(open, deps.syncNote(open) ?? "Her newest messages are not in RizzBot yet. Press the button again once the chat is synced.");
 					return;
 				}
 				const api = createApi(host);
@@ -4616,7 +4994,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				set,
 				line: line.index,
 				done: 0,
-				of: bubbles.length
+				of: bubbles.length,
+				typed: paceFor(paceOf(open), lastAt(open), Date.now()) === "typed",
+				stop: false
 			};
 			sending = going;
 			const prev = stale.of(open);
@@ -4631,6 +5011,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					if (step.phase === "sending" && step.n === 1) stale.add(open, set.id);
 					going.done = step.phase === "sent" ? step.n : step.n - 1;
 					draw();
+				}, {
+					pace: going.typed ? "typed" : "instant",
+					stop: () => going.stop
 				});
 			} catch {
 				r = {
@@ -4679,6 +5062,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			}
 			inchat.setBox(now ? boxText.get(now) ?? "" : "");
 			inchat.setLevel(levelOf(now));
+			inchat.setPace(paceOf(now));
 			boxOf = now;
 			draw();
 		}
@@ -6950,6 +7334,17 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		}
 		return null;
 	}
+	var STATUS_LINE = /^(seen|sent|delivered|opened|read|sending|typing|active)\b.{0,28}$/i;
+	function statusAfter(blocks, log) {
+		let last = null;
+		for (let i = blocks.indexOf(log) + 1; i > 0 && i < blocks.length; i++) {
+			const text = (blocks[i].textContent ?? "").replace(/\s+/g, " ").trim();
+			if (!text) continue;
+			if (!STATUS_LINE.test(text)) break;
+			last = blocks[i];
+		}
+		return last;
+	}
 	function chatParts$1(doc, win) {
 		const id = threadFromPath(win.location.pathname);
 		if (!id) return null;
@@ -6966,7 +7361,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			field,
 			row,
 			scroller: log ? scroller : null,
-			log
+			log,
+			cardAfter: log ? statusAfter(blocks, log) : null
 		};
 	}
 	function controlsOf(parts) {
@@ -7110,17 +7506,21 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 	var ZERO_WIDTH = new RegExp(String.fromCharCode(8203), "g");
 	var plain = (s) => s.normalize("NFC").replace(ZERO_WIDTH, "").replace(/\s+/g, " ").trim();
 	var same$1 = (a, b) => plain(a) === plain(b);
-	async function sendBubbles$1(deps, bubbles, onStep) {
+	async function sendBubbles$1(deps, bubbles, onStep, how = {}) {
 		const caret = caretOutOf(deps.doc, () => chatParts$1(deps.doc, deps.win)?.field ?? null);
+		const hand = handIn(deps.doc, () => chatParts$1(deps.doc, deps.win)?.field ?? null);
 		try {
-			return await sendLine$1(deps, bubbles, onStep, caret.out);
+			return await sendLine$1(deps, bubbles, onStep, caret.out, how, hand);
 		} finally {
 			caret.out();
 			caret.end();
+			hand.end();
 		}
 	}
-	async function sendLine$1(deps, bubbles, onStep, caretOut) {
+	async function sendLine$1(deps, bubbles, onStep, caretOut, how, hand) {
 		const { doc, win } = deps;
+		const keyed = how.pace === "typed";
+		const stop = () => !!how.stop?.();
 		const her = deps.her.toLowerCase();
 		const parts = () => chatParts$1(doc, win);
 		const first = parts();
@@ -7137,7 +7537,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (!first.field.isConnected) return true;
 			const now = fieldText(first.field);
 			if (!now) return true;
-			if (!same$1(now, text)) return false;
+			if (!same$1(now, text) && !(keyed && plain(text).startsWith(plain(now)))) return false;
 			try {
 				emptyField(first.field);
 			} catch {}
@@ -7145,6 +7545,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		};
 		const stillThere = " The words are still in Instagram's field: delete them yourself.";
 		const mayHave = (i) => `Message ${i + 1} of ${of} may have gone out: Instagram did not confirm it. Check the chat before you send anything else.`;
+		const hisHand = "The typing stopped: you clicked or typed in Instagram's field.";
 		for (let i = 0; i < of; i++) {
 			const text = bubbles[i].trim();
 			const stopped = (why, unsure = false) => ({
@@ -7153,10 +7554,13 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				unsure,
 				why
 			});
+			if (stop()) return stopped(`Stopped. ${went(i)}`);
 			const t = parts();
 			if (!here(t)) return stopped(`You left her chat. ${went(i)}`);
 			const own = `Instagram's message field has your own text in it. Send or clear it first. ${went(i)}`;
 			if (fieldText(t.field)) return stopped(own);
+			const at = doc.activeElement;
+			if (keyed && i > 0 && at && at !== doc.body && at !== t.field) return stopped(`The typing stopped: the caret is in another field. ${went(i)}`);
 			onStep({
 				n: i + 1,
 				of,
@@ -7170,24 +7574,81 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				const p = parts();
 				return deps.answered(first.id) === answeredBefore && !deps.askedSince(first.id, startedAt - 1).length && (!here(p) || ownBubbles$1(win, p.log, text, her) === shownBefore);
 			};
+			const keys = keyed && !doc.hidden ? keysOf(text) : [text];
+			const head = keys[0];
+			hand.reset();
 			let taken = false;
 			let typed = false;
 			for (let tries = 0; tries < sendTiming$1.typeTries && !taken; tries++) {
 				if (tries && !quiet()) return stopped(mayHave(i), true);
 				const now = parts();
 				if (!here(now) || fieldText(now.field)) break;
-				if (await typeInto$1(doc, win, now.field, text, tries > 0)) typed = true;
+				if (await typeInto$1(doc, win, now.field, head, tries > 0)) typed = true;
 				taken = await until$2(win, () => {
 					const p = parts();
-					return here(p) && same$1(fieldText(p.field), text) && !!sendButton(p, before);
+					return here(p) && same$1(fieldText(p.field), head) && !!sendButton(p, before);
 				}, sendTiming$1.typeMs);
 			}
+			let sofar = head;
 			if (!taken) {
 				if (!quiet()) return stopped(mayHave(i), true);
 				const p = parts();
 				if (!typed && here(p) && fieldText(p.field)) return stopped(own);
-				const out = await takeBack(text);
+				const out = await takeBack(sofar);
 				return stopped(`Instagram did not take the text. ${went(i)}${out ? "" : stillThere}`);
+			}
+			for (let k = 1; k < keys.length; k++) {
+				await pause(win, doc, keyDelay(keys[k - 1], keys[k]));
+				if (!quiet()) return stopped(mayHave(i), true);
+				if (hand.enter) return stopped(mayHave(i), true);
+				const end = async (why) => {
+					const out = await takeBack(sofar);
+					return stopped(`${why} ${went(i)}${out ? "" : stillThere}`);
+				};
+				if (stop()) return end("Stopped.");
+				const p = parts();
+				if (!here(p)) return end("You left her chat.");
+				if (!same$1(fieldText(p.field), sofar)) return end("Instagram's field changed while the message was being typed.");
+				if (hand.any) return end(hisHand);
+				if (doc.activeElement !== p.field) {
+					const at = doc.activeElement;
+					if (at && at !== doc.body) return end("The typing stopped: the caret left Instagram's field.");
+					p.field.focus();
+					const sel = win.getSelection();
+					if (sel) {
+						const range = doc.createRange();
+						range.selectNodeContents(p.field.querySelector("p:last-of-type") ?? p.field);
+						range.collapse(false);
+						sel.removeAllRanges();
+						sel.addRange(range);
+					}
+					await heard(doc, win, sendTiming$1.caretMs);
+					if (doc.activeElement !== p.field) return end("The typing stopped: the caret left Instagram's field.");
+					k--;
+					continue;
+				}
+				const add = doc.hidden ? keys.slice(k).join("") : keys[k];
+				doc.execCommand("insertText", false, add);
+				sofar += add;
+				if (sofar.length >= text.length) break;
+			}
+			if (keyed) {
+				if (!doc.hidden) await pause(win, doc, keyDelay(keys[keys.length - 1], ""));
+				if (hand.enter) return stopped(mayHave(i), true);
+				if (!await until$2(win, () => {
+					const p = parts();
+					return here(p) && same$1(fieldText(p.field), text) && !!sendButton(p, before);
+				}, sendTiming$1.typeMs)) {
+					if (!quiet()) return stopped(mayHave(i), true);
+					const out = await takeBack(text);
+					return stopped(`Instagram did not take the text. ${went(i)}${out ? "" : stillThere}`);
+				}
+			}
+			if (keyed && hand.enter) return stopped(mayHave(i), true);
+			if (keyed && (stop() || hand.any)) {
+				if (!quiet()) return stopped(mayHave(i), true);
+				const out = await takeBack(text);
+				return stopped(`${stop() ? "Stopped." : hisHand} ${went(i)}${out ? "" : stillThere}`);
 			}
 			const ready = parts();
 			const send = here(ready) ? sendButton(ready, before) : null;
@@ -7222,11 +7683,12 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				of,
 				phase: "sent"
 			});
-			if (i < of - 1) await sleep$1(win, sendTiming$1.gapMs);
+			if (i < of - 1) await (keyed && !doc.hidden ? pause(win, doc, bubbleDelay()) : sleep$1(win, sendTiming$1.gapMs));
 		}
 		return { ok: true };
 	}
 	var LEVELS_KEY$1 = "ig.levels";
+	var PACES_KEY = "ig.paces";
 	var STALE_KEY$1 = "ig.staleSets";
 	var STALE_SAID_KEY$1 = "ig.staleSaid";
 	var behindTiming$1 = { maxMs: 45e3 };
@@ -7263,6 +7725,23 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			return v && typeof v === "object" ? v : {};
 		};
 		const levelOf = (thread) => thread ? levels()[thread] ?? "normal" : "normal";
+		const paces = () => {
+			const v = host.get(PACES_KEY, {});
+			return v && typeof v === "object" ? v : {};
+		};
+		const paceOf = (thread) => {
+			const kept = thread ? paces()[thread] : void 0;
+			return kept === "typed" || kept === "instant" ? kept : "auto";
+		};
+		const lastAt = (thread) => {
+			const th = dm.thread(thread);
+			let newest = null;
+			for (const m of th ? messagesOf(th) : []) {
+				const at = m.at ? Date.parse(m.at) : NaN;
+				if (!Number.isNaN(at) && (newest === null || at > newest)) newest = at;
+			}
+			return newest;
+		};
 		const openGirl = () => {
 			const open = openThread();
 			return open ? deps.girl(open) : null;
@@ -7298,7 +7777,20 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				const slug = open ? drafts.get(key(open))?.girl?.slug ?? girl?.slug : null;
 				if (slug) host.openTab(girlUrl$1(createApi(host).origin, slug));
 			},
-			onStop: () => void runStop()
+			onStop: () => void runStop(),
+			onPace: (pace) => {
+				const open = openThread();
+				if (!open) return;
+				const all = { ...paces() };
+				if (pace === "auto") delete all[open];
+				else all[open] = pace;
+				host.set(PACES_KEY, all);
+			},
+			onStopSend: () => {
+				if (!sending || sending.stop) return;
+				sending.stop = true;
+				refresh();
+			}
 		}, levelOf(boxOf), chatPage$1(doc, win, () => openGirl()?.username ?? null, () => {
 			const open = openThread();
 			const th = open ? dm.thread(open) : null;
@@ -7307,6 +7799,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				text: m.text
 			}] : []) : [];
 		}));
+		inchat.setPace(paceOf(boxOf));
 		function offerFor(open, girl) {
 			if (!open || !girl) return { kind: "hidden" };
 			if (!createApi(host).connected()) return { kind: "connect" };
@@ -7404,7 +7897,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				sending: mine ? {
 					line: mine.line,
 					done: mine.done,
-					of: mine.of
+					of: mine.of,
+					typed: mine.typed,
+					stopping: mine.stop
 				} : null,
 				shown: mine ? mine.set : null,
 				staleSet: open ? stale.of(open) : null,
@@ -7442,7 +7937,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			try {
 				await settle(open);
 				if (!deps.caughtUp(open) && !await deps.catchUp(open)) {
-					boxError.set(open, "Her newest messages are not in RizzBot yet. Press Suggest again once the chat is synced.");
+					boxError.set(open, "Her newest messages are not in RizzBot yet. Press the button again once the chat is synced.");
 					return;
 				}
 				const api = createApi(host);
@@ -7510,7 +8005,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				set,
 				line: line.index,
 				done: 0,
-				of: bubbles.length
+				of: bubbles.length,
+				typed: paceFor(paceOf(open), lastAt(open), Date.now()) === "typed",
+				stop: false
 			};
 			sending = going;
 			const prev = stale.of(open);
@@ -7528,6 +8025,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					if (step.phase === "sending" && step.n === 1) stale.add(open, set.id);
 					going.done = step.phase === "sent" ? step.n : step.n - 1;
 					refresh();
+				}, {
+					pace: going.typed ? "typed" : "instant",
+					stop: () => going.stop
 				});
 			} catch {
 				r = {
@@ -7576,6 +8076,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			}
 			inchat.setBox(now ? boxText.get(now) ?? "" : "");
 			inchat.setLevel(levelOf(now));
+			inchat.setPace(paceOf(now));
 			boxOf = now;
 			refresh();
 		}
@@ -10884,7 +11385,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			toFoot: (scroller) => {
 				scroller.scrollTop = scroller.scrollHeight;
 			},
-			boxRoom: "10px 16px 10px"
+			boxRoom: "0 16px 10px"
 		};
 	}
 	var ROW = /^\/app\/messages\/([0-9a-f]{48})\/?$/;
