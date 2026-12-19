@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.30.0
+// @version      1.30.1
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -3623,7 +3623,11 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			this.place();
 			this.measure();
 			this.settle();
-			if ((rebuilt || boxMoved) && stick && parts?.scroller) this.page.toFoot(parts.scroller);
+			if ((rebuilt || boxMoved) && stick && parts?.scroller) this.toFoot(parts.scroller);
+		}
+		touching = false;
+		toFoot(scroller) {
+			if (!this.touching) this.page.toFoot(scroller);
 		}
 		measure() {
 			for (const m of this.measures) m();
@@ -3870,7 +3874,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					120,
 					240,
 					340
-				]) this.win.setTimeout(() => this.page.toFoot(scroller), ms);
+				]) this.win.setTimeout(() => this.toFoot(scroller), ms);
 			};
 			const hint = (on) => reveal.setAttribute("data-hint", String(on));
 			const zone = this.el("span", "fu-zone");
@@ -4106,7 +4110,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		boxResized(change) {
 			const scroller = this.page.spot()?.scroller ?? null;
 			const stick = this.page.atFoot(scroller);
-			if (change() && stick && scroller) this.page.toFoot(scroller);
+			if (change() && stick && scroller) this.toFoot(scroller);
 		}
 		face() {
 			const sug = this.sug;
@@ -4182,6 +4186,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (this.boxHost.isConnected) this.typing = this.boxFocused();
 			const stick = this.wasCard ? this.stuck : this.page.atFoot(parts?.scroller ?? null);
 			let moved = false;
+			let pull = false;
 			if (wantBox) {
 				if (parts.row.previousSibling !== this.boxHost) {
 					if (this.boxFor !== parts.id && this.dockWrap) {
@@ -4196,6 +4201,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					if (typeof this.page.boxRoom === "function") this.dress();
 					parts.row.before(this.boxHost);
 					moved = true;
+					pull = true;
 					this.grow();
 					const active = this.doc.activeElement;
 					if (this.typing && (!active || active === this.doc.body)) this.field?.focus();
@@ -4218,11 +4224,15 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					this.cardOn = true;
 					const anchor = parts.cardAfter ?? parts.log;
 					if (anchor.nextSibling !== this.cardHost) {
+						const among = this.cardHost.isConnected && this.cardHost.parentNode === anchor.parentNode;
 						anchor.after(this.cardHost);
 						moved = true;
-						const first = this.cardPlacedFor !== parts.id;
-						this.cardPlacedFor = parts.id;
-						if (stick || first && this.win.performance.now() - this.matchSince < JUST_OPENED_MS) this.holdFoot(parts.id, 300);
+						if (!among) {
+							pull = true;
+							const first = this.cardPlacedFor !== parts.id;
+							this.cardPlacedFor = parts.id;
+							if (stick || first && this.win.performance.now() - this.matchSince < JUST_OPENED_MS) this.holdFoot(parts.id, 300);
+						}
 					}
 				} else {
 					this.footFor = parts.id;
@@ -4231,6 +4241,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					if (before.previousSibling !== this.cardHost) {
 						before.before(this.cardHost);
 						moved = true;
+						pull = true;
 					}
 				}
 			} else {
@@ -4241,7 +4252,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (moved) this.measure();
 			this.settle();
 			if (moved && this.cardHost.isConnected) this.entranceOver();
-			if (moved && stick && parts?.scroller) this.page.toFoot(parts.scroller);
+			if (pull && stick && parts?.scroller) this.toFoot(parts.scroller);
 			this.wasCard = this.cardHost.isConnected;
 			this.wasBox = this.boxHost.isConnected;
 		}
@@ -4263,7 +4274,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const until = this.win.performance.now() + ms;
 			const foot = () => {
 				const p = this.page.spot();
-				if (p?.id === match && p.scroller) this.page.toFoot(p.scroller);
+				if (p?.id === match && p.scroller) this.toFoot(p.scroller);
 				return this.win.performance.now() < until;
 			};
 			const frame = () => {
@@ -4276,6 +4287,15 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (this.watching) return;
 			this.watching = true;
 			this.field?.addEventListener("focus", () => this.typing = true);
+			const touch = (e) => this.touching = (e.touches?.length ?? 0) > 0;
+			for (const name of [
+				"touchstart",
+				"touchend",
+				"touchcancel"
+			]) this.doc.addEventListener(name, touch, {
+				capture: true,
+				passive: true
+			});
 			let queued = false;
 			let quickLeft = QUICK_PUTBACKS;
 			const obs = new this.win.MutationObserver(() => {
@@ -7339,9 +7359,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		let last = null;
 		for (let i = blocks.indexOf(log) + 1; i > 0 && i < blocks.length; i++) {
 			const text = (blocks[i].textContent ?? "").replace(/\s+/g, " ").trim();
-			if (!text) continue;
-			if (!STATUS_LINE.test(text)) break;
-			last = blocks[i];
+			if (STATUS_LINE.test(text)) last = blocks[i];
 		}
 		return last;
 	}
