@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.30.1
+// @version      1.30.2
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -3070,8 +3070,10 @@ svg { width: 16px; height: 16px; flex: none; display: block; }
    pushed up over a beat instead of jumping. Played once per chat, never when Tinder's redraw puts a piece back */
 .block.enter { animation: rzpop 220ms cubic-bezier(0.32, 0.72, 0, 1) both; }
 @keyframes rzpop { from { opacity: 0; transform: translateY(10px); } }
-.dockwrap { display: grid; grid-template-rows: 1fr; }
-.dockwrap > .dock { min-height: 0; }
+/* (one column that never grows past its room: left to itself the column took the width of the box's bottom row,
+   and in a narrow chat the box ran out past the chat's right edge) */
+.dockwrap { display: grid; grid-template-rows: 1fr; grid-template-columns: minmax(0, 1fr); }
+.dockwrap > .dock { min-height: 0; min-width: 0; }
 .dockwrap.enter { animation: rzgrow 220ms cubic-bezier(0.32, 0.72, 0, 1) both; }
 .dockwrap.enter > .dock { overflow: hidden; }
 @keyframes rzgrow { from { grid-template-rows: 0fr; opacity: 0; } to { grid-template-rows: 1fr; opacity: 1; } }
@@ -3221,7 +3223,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 /* RizzBot's box must never be taken for the site's own field right under it (owner, 2026-11-30: a note meant
    for RizzBot typed into her chat "would be really embarrassing"): it is RizzBot's red, all of it, with a tag
    on its edge that says where its words go; under the keyboard its edge is solid red with a ring */
-.cbox { position: relative; border-radius: 12px; border: 1px solid hsl(350 89% 60% / .6); background: hsl(350 42% 10%); box-shadow: 0 8px 28px -10px rgba(0, 0, 0, .75); transition: border-color .15s, box-shadow .15s; }
+.cbox { container: box / inline-size; position: relative; border-radius: 12px; border: 1px solid hsl(350 89% 60% / .6); background: hsl(350 42% 10%); box-shadow: 0 8px 28px -10px rgba(0, 0, 0, .75); transition: border-color .15s, box-shadow .15s; }
 .cbox:has(textarea:focus-visible) { border-color: hsl(350 89% 62%); box-shadow: 0 0 0 3px hsl(350 89% 60% / .28), 0 8px 28px -10px rgba(0, 0, 0, .75); }
 .cbox .tag { position: absolute; top: -9px; left: 12px; z-index: 1; display: inline-flex; align-items: center; height: 17px; padding: 0 7px; border-radius: 999px; background: hsl(350 89% 60%); color: #fff; font: 600 10.5px/1 var(--round); letter-spacing: .02em; pointer-events: none; user-select: none; }
 .cbox .r1 { display: flex; align-items: flex-start; padding: 6px 6px 0; }
@@ -3264,17 +3266,27 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .pace[data-pace="typed"], .pace[data-pace="typed"] .v { color: #86efac; }
 .lvl .c svg, .pace .c svg, .open svg { width: 12px; height: 12px; opacity: .6; }
 .open img { width: 14px; height: 14px; border-radius: 50%; display: block; }
-/* a narrow chat (a phone): the bottom row keeps inside the box. Under about 370 px Suggest stuck out of it and "Open in
-   RizzBot" ran under Suggest. Suggest and the level never give way; "Open in RizzBot" does, its words first (the
-   button keeps its logo, its arrow, its name and its title) */
+/* a narrow chat (a phone): the bottom row keeps inside the box. The steps are read off the BOX's own width, not the
+   chat's (a site gives the box a room of its own: on Google Messages on a phone the box is 67 px narrower than the
+   chat, and steps read off the chat came too late). In turn: the words of "Open in RizzBot", the small arrows of
+   the two settings, Suggest's icon, the settings' icons, "Open in RizzBot" itself. Under that the settings' values
+   are cut short with dots: nothing ever sticks out of the box. (An icon with no class has display set on the element
+   itself, so its rule here needs !important) */
 .cbox .r { flex: none; }
 .open { flex: 0 1 auto; min-width: 0; }
 .open span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@container (max-width: 390px) { .open span { display: none; } }
-@container (max-width: 470px) { .paced ~ .r .open span { display: none; } }
-@container (max-width: 350px) { .paced .lvl .c, .paced .pace .c { display: none; } }
+.cbox .l > .lvl, .cbox .l > .pace { flex: 0 1 auto; min-width: 0; }
+.lvl .v, .pace .v { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container box (max-width: 400px) { .open span { display: none; } }
+@container box (max-width: 300px) { .lvl .c { display: none; } }
+@container box (max-width: 280px) { .sug { min-width: 0; } .sug > span:first-child:not(:only-child) { display: none !important; } }
+@container box (max-width: 500px) { .paced ~ .r .open span { display: none; } }
+@container box (max-width: 412px) { .paced .lvl .c, .paced .pace .c { display: none; } }
+@container box (max-width: 378px) { .paced ~ .r .sug { min-width: 0; } .paced ~ .r .sug > span:first-child:not(:only-child) { display: none !important; } }
+@container box (max-width: 356px) { .paced .lvl > span:first-child, .paced .pace > span:first-child { display: none !important; } }
+@container box (max-width: 316px) { .paced ~ .r .open { display: none; } }
 .menu .h { padding: 6px 8px 4px; font-size: 11px; font-weight: 600; letter-spacing: .03em; color: hsl(240 6% 66%); }
-.menu { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 14; width: 256px; max-width: calc(100cqw - 44px); background: hsl(240 7% 9%); border: 0; border-radius: 10px; padding: 4px; box-shadow: 0 12px 32px rgb(0 0 0 / .6); display: none; flex-direction: column; }
+.menu { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 14; width: 256px; max-width: calc(100cqw - 12px); background: hsl(240 7% 9%); border: 0; border-radius: 10px; padding: 4px; box-shadow: 0 12px 32px rgb(0 0 0 / .6); display: none; flex-direction: column; }
 .menu[data-open="1"] { display: flex; }
 .menu button { display: flex; align-items: flex-start; gap: 10px; border: 0; background: none; border-radius: 6px; padding: 8px; text-align: left; color: hsl(220 14% 93%); }
 .menu button:hover { background: hsl(240 6% 15%); }
@@ -3570,7 +3582,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				this.toggleMenu(false);
 				const x = this.paceBtn.offsetLeft;
 				this.paceMenu.style.left = `${x}px`;
-				this.paceMenu.style.maxWidth = `calc(100cqw - 44px - ${x}px)`;
+				this.paceMenu.style.maxWidth = `calc(100cqw - 12px - ${x}px)`;
 			}
 			this.paceMenu.setAttribute("data-open", open ? "1" : "0");
 			this.paceBtn.setAttribute("aria-expanded", String(open));
