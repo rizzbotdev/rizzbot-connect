@@ -32,7 +32,7 @@ When she is in RizzBot, two things sit inside her chat:
 - **Her profile:** press **Add @her.name to RizzBot**, check her name, press Add. It sends her profile, posts and highlights. If you have a chat with her, it offers to open and sync it.
 - **Already added:** the badge reads **"Annie is in RizzBot"**. Press it to open her in RizzBot or update her.
 - **Her chat** syncs by itself once it was synced the first time: whenever a message arrives or goes out, RizzBot gets it, with no press, no card and no reload. The badge next to the call button says where it stands (**Synced**, **Syncing**, **Review waiting**) and asks for a press only when it needs one.
-- **Voice notes come with their words.** RizzBot Connect presses **View transcription** for you in her chats, for her voice notes and yours, and RizzBot gets what was said.
+- **Voice notes come with their words.** RizzBot Connect presses **View transcription** for you in her chats, for her voice notes and yours, and RizzBot gets what was said. **Resync all** gets the words of the older ones too: about 3 seconds each, so keep the tab open.
 - **A chat of hers that was never synced** has a row in the card's place: **Sync chat**.
 - A chat with someone who is not in RizzBot is left alone: nothing shows in it and nothing about it is sent.
 
