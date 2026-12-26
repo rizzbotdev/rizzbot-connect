@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.30.5
+// @version      1.30.6
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -762,6 +762,11 @@ input:focus { border-color: var(--rose); box-shadow: 0 0 0 4px rgb(244 63 94 / .
 .pick .when { font-size: 12px; color: #8a8a93; white-space: nowrap; }
 .pick .hit { font-size: 11px; font-weight: 650; color: #4ade80; white-space: nowrap; }
 .nobody { padding: 22px 10px; text-align: center; color: #8a8a93; font-size: 13.5px; }
+/* the pictures about to be sent: the whole picture, never cropped */
+.shots { display: grid; gap: 12px; justify-items: center; margin-bottom: 6px; }
+.shot { display: grid; gap: 8px; justify-items: center; width: 100%; }
+.shot .pic { display: grid; place-items: center; border-radius: 14px; object-fit: contain; background: var(--tile); color: #8a8a93; font-size: 13.5px; text-align: center; }
+.shot small { font-size: 12.5px; line-height: 1.4; color: #8a8a93; overflow-wrap: anywhere; }
 a.tlink { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; color: #f9a8d4; font-size: 13px; font-weight: 600; text-decoration: none; }
 a.tlink:hover { color: #fbcfe8; text-decoration: underline; text-underline-offset: 3px; }
 a.tlink svg { width: 13px; height: 13px; }
@@ -952,6 +957,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		placement = () => ({ kind: "fixed" });
 		timer = null;
 		onKey = null;
+		keyShield = null;
 		badgeSig = "";
 		pillClick;
 		cardSig = "";
@@ -1117,6 +1123,18 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				win.removeEventListener("keydown", this.onKey, true);
 				this.onKey = null;
 			}
+		}
+		keepKeys(on) {
+			const win = this.doc.defaultView;
+			if (!win || on === !!this.keyShield) return;
+			const shield = this.keyShield ?? ((e) => e.stopPropagation());
+			for (const t of [
+				"keydown",
+				"keyup",
+				"keypress"
+			]) if (on) win.addEventListener(t, shield, true);
+			else win.removeEventListener(t, shield, true);
+			this.keyShield = on ? shield : null;
 		}
 		renderChip(bw, state, d, el, logo) {
 			const { label, count } = state;
@@ -1341,6 +1359,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			wrap.classList.toggle("open", showing);
 			wrap.classList.toggle("steady", showing && steady);
 			this.listenForEscape(showing && state.kind === "card" && !!state.onClose);
+			this.keepKeys(showing && state.kind === "card" && !!state.pictures);
 			if (state.kind === "pill") {
 				const bw = this.badgeMount();
 				if (!bw) return;
@@ -1484,7 +1503,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				const pr = el("div", "portrait");
 				pr.appendChild(face(state.portrait.picture, "face", state.portrait.initial));
 				mod.appendChild(pr);
-			} else if (state.picker) {} else {
+			} else if (state.picker || state.pictures) {} else {
 				const icon = state.icon ?? "dot";
 				const mark = el("div", `mark${icon === "spin" ? " working" : ""}`);
 				mark.appendChild(logo());
@@ -1516,6 +1535,28 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				if (state.textLink) mod.appendChild(textLink(state.textLink));
 			}
 			const content = el("div", "content");
+			let main = null;
+			if (state.pictures && !state.dot) {
+				const shots = el("div", "shots");
+				for (const p of state.pictures) {
+					const shot = el("div", "shot");
+					const size = `width:min(100%, calc(54vh * ${p.width / p.height}));aspect-ratio:${p.width} / ${p.height}`;
+					const img = el("img", "pic");
+					img.alt = "The picture that goes to RizzBot";
+					img.setAttribute("style", size);
+					img.addEventListener("error", () => {
+						const gone = el("div", "pic", "This picture did not load");
+						gone.setAttribute("style", size);
+						img.replaceWith(gone);
+						if (main) main.disabled = true;
+					});
+					img.src = p.src;
+					shot.appendChild(img);
+					if (p.caption) shot.appendChild(el("small", void 0, p.caption));
+					shots.appendChild(shot);
+				}
+				content.appendChild(shots);
+			}
 			let input = null;
 			if (state.input) {
 				input = el("input");
@@ -1731,6 +1772,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				});
 				if (link && !state.link?.first) row.appendChild(link);
 				content.appendChild(row);
+				if (state.pictures) main = row.querySelector(".btn.rose");
 			}
 			if (content.childElementCount) mod.appendChild(content);
 			wrap.appendChild(mod);
@@ -1746,6 +1788,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				field.select();
 			}
 			if (search) search.focus();
+			main?.focus();
 		}
 	};
 	function failedLine(answer, drafting) {
@@ -5705,169 +5748,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", onReady, { once: true });
 		else onReady();
 	}
-	var HANDLE$1 = "[A-Za-z0-9._]{1,30}";
-	function storyFromPath(pathname) {
-		let m = new RegExp(`^/stories/highlights/(\\d{1,40})/?`).exec(pathname);
-		if (m) return {
-			kind: "highlight",
-			highlight: m[1]
-		};
-		m = new RegExp(`^/stories/(${HANDLE$1})(?:/(\\d{1,40}))?/?$`).exec(pathname);
-		if (m && m[1].toLowerCase() !== "highlights") return {
-			kind: "story",
-			user: m[1].toLowerCase(),
-			item: m[2] ?? null
-		};
-		m = new RegExp(`^/(?:(${HANDLE$1})/)?(?:p|reel)/([A-Za-z0-9_-]{5,40})/?$`).exec(pathname);
-		if (m) return {
-			kind: "post",
-			code: m[2],
-			user: m[1] ? m[1].toLowerCase() : null
-		};
-		return null;
-	}
-	function storyAction(p) {
-		return p.kind === "post" ? "Use this post as an opener" : p.kind === "highlight" ? "Reply to this highlight" : "Reply to her story";
-	}
-	function storyNoun(p) {
-		return p.kind === "post" ? "post" : p.kind === "highlight" ? "highlight" : "story";
-	}
-	function framePicture(doc) {
-		const win = doc.defaultView;
-		if (!win) return null;
-		const vh = win.innerHeight || doc.documentElement.clientHeight || 0;
-		const vw = win.innerWidth || doc.documentElement.clientWidth || 0;
-		let best = null;
-		let bestArea = 0;
-		for (const el of doc.querySelectorAll("img, video")) {
-			const r = el.getBoundingClientRect();
-			const w = Math.min(r.right, vw) - Math.max(r.left, 0);
-			const h = Math.min(r.bottom, vh) - Math.max(r.top, 0);
-			if (w <= 0 || h <= 0 || h < vh / 3) continue;
-			const area = w * h;
-			if (area > bestArea) {
-				best = el;
-				bestArea = area;
-			}
-		}
-		return best;
-	}
-	function isInstagramCdn(url) {
-		try {
-			const u = new URL(url);
-			const h = u.hostname.toLowerCase();
-			return u.protocol === "https:" && (h.endsWith(".cdninstagram.com") || h.endsWith(".fbcdn.net"));
-		} catch {
-			return false;
-		}
-	}
-	function pictureOf(el, doc) {
-		if (el.tagName === "VIDEO") {
-			const v = el;
-			if (v.videoWidth && v.videoHeight) try {
-				const c = doc.createElement("canvas");
-				const scale = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight));
-				c.width = Math.round(v.videoWidth * scale);
-				c.height = Math.round(v.videoHeight * scale);
-				c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
-				const data = c.toDataURL("image/jpeg", .85);
-				if (data.startsWith("data:image/jpeg")) return { data };
-			} catch {}
-			return v.poster && isInstagramCdn(v.poster) ? { url: v.poster } : null;
-		}
-		const img = el;
-		const src = img.currentSrc || img.src;
-		return src && isInstagramCdn(src) ? { url: src } : null;
-	}
-	var HANDLE_RE = /^[A-Za-z0-9._]{1,30}$/;
-	function ownerOf$2(v) {
-		const u = v;
-		if (!u || typeof u !== "object" || typeof u.username !== "string" || !HANDLE_RE.test(u.username)) return null;
-		return {
-			id: typeof u.pk === "string" || typeof u.pk === "number" ? String(u.pk) : typeof u.id === "string" && /^\d+$/.test(u.id) ? u.id : null,
-			username: u.username.toLowerCase()
-		};
-	}
-	var MediaOwners = class {
-		byCode = new Map();
-		byHighlight = new Map();
-		note(json) {
-			let learned = false;
-			let budget = 2e4;
-			const walk = (v, depth) => {
-				if (!v || typeof v !== "object" || depth > 14 || --budget < 0) return;
-				if (Array.isArray(v)) {
-					for (const x of v) walk(x, depth + 1);
-					return;
-				}
-				const o = v;
-				const who = ownerOf$2(o.user) ?? ownerOf$2(o.owner);
-				if (who) {
-					if (typeof o.code === "string" && /^[A-Za-z0-9_-]{5,40}$/.test(o.code) && !this.byCode.has(o.code)) {
-						this.byCode.set(o.code, who);
-						learned = true;
-					}
-					const id = typeof o.id === "string" ? o.id : null;
-					const m = id ? /^highlight:(\d{1,40})$/.exec(id) : null;
-					if (m && !this.byHighlight.has(m[1])) {
-						this.byHighlight.set(m[1], who);
-						learned = true;
-					}
-				}
-				for (const k in o) walk(o[k], depth + 1);
-			};
-			walk(json, 0);
-			return learned;
-		}
-		post(code) {
-			return this.byCode.get(code) ?? null;
-		}
-		highlight(id) {
-			return this.byHighlight.get(id) ?? null;
-		}
-	};
-	function ownerFromDom(doc, self = null) {
-		const vh = doc.defaultView?.innerHeight ?? 800;
-		const inHeader = [...doc.querySelectorAll("header a[href]")];
-		const nearTop = [...doc.querySelectorAll("a[href]")].filter((a) => !a.closest("header") && !a.closest("nav, [role=\"navigation\"]") && a.getBoundingClientRect().top <= vh / 5);
-		for (const a of [...inHeader, ...nearTop]) {
-			if (a.closest("nav, [role=\"navigation\"]")) continue;
-			const m = /^\/([A-Za-z0-9._]{1,30})\/?$/.exec(new URL(a.getAttribute("href") ?? "", "https://www.instagram.com").pathname);
-			if (!m) continue;
-			const handle = m[1].toLowerCase();
-			if (RESERVED_PATHS.has(handle) || handle === self) continue;
-			const text = (a.textContent ?? "").trim().toLowerCase();
-			const alt = (a.querySelector("img")?.getAttribute("alt") ?? "").toLowerCase();
-			if (text === handle || alt.includes(handle)) return {
-				id: null,
-				username: handle
-			};
-		}
-		return null;
-	}
-	var RESERVED_PATHS = new Set([
-		"explore",
-		"direct",
-		"accounts",
-		"reels",
-		"reel",
-		"stories",
-		"p",
-		"tv",
-		"about",
-		"legal",
-		"developer",
-		"web",
-		"emails",
-		"challenge",
-		"session",
-		"privacy",
-		"terms",
-		"api",
-		"graphql",
-		"static",
-		"ajax"
-	]);
 	var PAYLOAD_MARK = "__rizzbot_instagram__";
 	var isObj$4 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 	var arr$1 = (v) => Array.isArray(v) ? v : [];
@@ -5968,7 +5848,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			slides
 		};
 	}
-	function ownerOf$1(raw) {
+	function ownerOf$2(raw) {
 		if (!isObj$4(raw)) return null;
 		const v = get(raw, "user", "pk") ?? get(raw, "user", "id") ?? get(raw, "owner", "pk") ?? get(raw, "owner", "id") ?? raw.owner_id;
 		if (typeof v === "string" || typeof v === "number") return String(v);
@@ -6026,6 +5906,235 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		}
 		return handleWords[0] ? cap(handleWords[0]) : username;
 	}
+	var HANDLE$1 = "[A-Za-z0-9._]{1,30}";
+	function storyFromPath(pathname) {
+		let m = new RegExp(`^/stories/highlights/(\\d{1,40})/?`).exec(pathname);
+		if (m) return {
+			kind: "highlight",
+			highlight: m[1]
+		};
+		m = new RegExp(`^/stories/(${HANDLE$1})(?:/(\\d{1,40}))?/?$`).exec(pathname);
+		if (m && m[1].toLowerCase() !== "highlights") return {
+			kind: "story",
+			user: m[1].toLowerCase(),
+			item: m[2] ?? null
+		};
+		m = new RegExp(`^/(?:(${HANDLE$1})/)?(?:p|reel)/([A-Za-z0-9_-]{5,40})/?$`).exec(pathname);
+		if (m) return {
+			kind: "post",
+			code: m[2],
+			user: m[1] ? m[1].toLowerCase() : null
+		};
+		return null;
+	}
+	function storyAction(p) {
+		return p.kind === "post" ? "Use this post as an opener" : p.kind === "highlight" ? "Reply to this highlight" : "Reply to her story";
+	}
+	function storyNoun(p) {
+		return p.kind === "post" ? "post" : p.kind === "highlight" ? "highlight" : "story";
+	}
+	function framePicture(doc) {
+		const win = doc.defaultView;
+		if (!win) return null;
+		const vh = win.innerHeight || doc.documentElement.clientHeight || 0;
+		const vw = win.innerWidth || doc.documentElement.clientWidth || 0;
+		let best = null;
+		let bestArea = 0;
+		for (const el of doc.querySelectorAll("img, video")) {
+			const r = el.getBoundingClientRect();
+			const w = Math.min(r.right, vw) - Math.max(r.left, 0);
+			const h = Math.min(r.bottom, vh) - Math.max(r.top, 0);
+			if (w <= 0 || h <= 0 || h < vh / 3) continue;
+			const area = w * h;
+			if (area > bestArea) {
+				best = el;
+				bestArea = area;
+			}
+		}
+		return best;
+	}
+	function isInstagramCdn(url) {
+		try {
+			const u = new URL(url);
+			const h = u.hostname.toLowerCase();
+			return u.protocol === "https:" && (h.endsWith(".cdninstagram.com") || h.endsWith(".fbcdn.net"));
+		} catch {
+			return false;
+		}
+	}
+	function isBlank(rgba) {
+		const lo = [
+			255,
+			255,
+			255
+		];
+		const hi = [
+			0,
+			0,
+			0
+		];
+		for (let i = 0; i + 3 < rgba.length; i += 4) for (let c = 0; c < 3; c++) {
+			const v = rgba[i + c];
+			if (v < lo[c]) lo[c] = v;
+			if (v > hi[c]) hi[c] = v;
+		}
+		return hi.every((v, c) => v - lo[c] <= 10);
+	}
+	function hasPicture(c, doc) {
+		const small = doc.createElement("canvas");
+		small.width = Math.min(96, c.width);
+		small.height = Math.max(1, Math.round(c.height * small.width / c.width));
+		const g = small.getContext("2d");
+		g.drawImage(c, 0, 0, small.width, small.height);
+		return !isBlank(g.getImageData(0, 0, small.width, small.height).data);
+	}
+	function pictureOf(el, doc, cover = () => null) {
+		if (el.tagName === "VIDEO") {
+			const v = el;
+			if (v.videoWidth && v.videoHeight) try {
+				const c = doc.createElement("canvas");
+				const scale = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight));
+				c.width = Math.round(v.videoWidth * scale);
+				c.height = Math.round(v.videoHeight * scale);
+				c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+				if (hasPicture(c, doc)) {
+					const data = c.toDataURL("image/jpeg", .85);
+					if (data.startsWith("data:image/jpeg")) return { data };
+				}
+			} catch {}
+			const loaded = cover();
+			if (loaded) return { url: loaded };
+			return v.poster && isInstagramCdn(v.poster) ? { url: v.poster } : null;
+		}
+		const img = el;
+		const src = img.currentSrc || img.src;
+		return src && isInstagramCdn(src) ? { url: src } : null;
+	}
+	var HANDLE_RE = /^[A-Za-z0-9._]{1,30}$/;
+	function ownerOf$1(v) {
+		const u = v;
+		if (!u || typeof u !== "object" || typeof u.username !== "string" || !HANDLE_RE.test(u.username)) return null;
+		return {
+			id: typeof u.pk === "string" || typeof u.pk === "number" ? String(u.pk) : typeof u.id === "string" && /^\d+$/.test(u.id) ? u.id : null,
+			username: u.username.toLowerCase()
+		};
+	}
+	var KEEP_LOADED = 600;
+	var MediaOwners = class {
+		byCode = new Map();
+		byHighlight = new Map();
+		loaded = new Map();
+		note(json) {
+			let learned = false;
+			let budget = 6e4;
+			const walk = (v, depth, group) => {
+				if (!v || typeof v !== "object" || depth > 40 || --budget < 0) return;
+				if (Array.isArray(v)) {
+					for (const x of v) walk(x, depth + 1, group);
+					return;
+				}
+				const o = v;
+				const reel = typeof o.id === "string" ? /^highlight:(\d{1,40})$/.exec(o.id)?.[1] : void 0;
+				if (reel) group = `highlight:${reel}`;
+				else if (typeof o.code === "string" && o.image_versions2) group ??= `post:${o.code}`;
+				this.keepCover(o, group);
+				const who = ownerOf$1(o.user) ?? ownerOf$1(o.owner);
+				if (who) {
+					if (typeof o.code === "string" && /^[A-Za-z0-9_-]{5,40}$/.test(o.code) && !this.byCode.has(o.code)) {
+						this.byCode.set(o.code, who);
+						learned = true;
+					}
+					const id = typeof o.id === "string" ? o.id : null;
+					const m = id ? /^highlight:(\d{1,40})$/.exec(id) : null;
+					if (m && !this.byHighlight.has(m[1])) {
+						this.byHighlight.set(m[1], who);
+						learned = true;
+					}
+				}
+				for (const k in o) walk(o[k], depth + 1, group);
+			};
+			walk(json, 0, null);
+			return learned;
+		}
+		keepCover(o, group) {
+			const cover = pickImage(o.image_versions2?.candidates)?.full;
+			const id = /^\d{1,40}/.exec(String(o.pk ?? o.id ?? ""))?.[0];
+			if (!cover || !id) return;
+			const video = o.media_type === 2 || Array.isArray(o.video_versions) && o.video_versions.length > 0;
+			this.loaded.delete(id);
+			this.loaded.set(id, {
+				cover,
+				video,
+				seconds: typeof o.video_duration === "number" ? o.video_duration : null,
+				group
+			});
+			if (this.loaded.size > KEEP_LOADED) this.loaded.delete(this.loaded.keys().next().value);
+		}
+		cover(p, seconds) {
+			if (p.kind === "story") return p.item && this.loaded.get(p.item)?.cover || null;
+			const group = p.kind === "highlight" ? `highlight:${p.highlight}` : `post:${p.code}`;
+			const sameLength = (s) => s === null || !Number.isFinite(seconds) || Math.abs(s - seconds) < .25;
+			const fit = [...this.loaded.values()].filter((l) => l.group === group && l.video && sameLength(l.seconds));
+			return fit.length === 1 ? fit[0].cover : null;
+		}
+		notePage(doc) {
+			for (const s of doc.querySelectorAll("script[type=\"application/json\"]")) {
+				const text = s.textContent ?? "";
+				if (!text.includes("image_versions2")) continue;
+				try {
+					this.note(JSON.parse(text));
+				} catch {}
+			}
+		}
+		post(code) {
+			return this.byCode.get(code) ?? null;
+		}
+		highlight(id) {
+			return this.byHighlight.get(id) ?? null;
+		}
+	};
+	function ownerFromDom(doc, self = null) {
+		const vh = doc.defaultView?.innerHeight ?? 800;
+		const inHeader = [...doc.querySelectorAll("header a[href]")];
+		const nearTop = [...doc.querySelectorAll("a[href]")].filter((a) => !a.closest("header") && !a.closest("nav, [role=\"navigation\"]") && a.getBoundingClientRect().top <= vh / 5);
+		for (const a of [...inHeader, ...nearTop]) {
+			if (a.closest("nav, [role=\"navigation\"]")) continue;
+			const m = /^\/([A-Za-z0-9._]{1,30})\/?$/.exec(new URL(a.getAttribute("href") ?? "", "https://www.instagram.com").pathname);
+			if (!m) continue;
+			const handle = m[1].toLowerCase();
+			if (RESERVED_PATHS.has(handle) || handle === self) continue;
+			const text = (a.textContent ?? "").trim().toLowerCase();
+			const alt = (a.querySelector("img")?.getAttribute("alt") ?? "").toLowerCase();
+			if (text === handle || alt.includes(handle)) return {
+				id: null,
+				username: handle
+			};
+		}
+		return null;
+	}
+	var RESERVED_PATHS = new Set([
+		"explore",
+		"direct",
+		"accounts",
+		"reels",
+		"reel",
+		"stories",
+		"p",
+		"tv",
+		"about",
+		"legal",
+		"developer",
+		"web",
+		"emails",
+		"challenge",
+		"session",
+		"privacy",
+		"terms",
+		"api",
+		"graphql",
+		"static",
+		"ajax"
+	]);
 	var KEEP_PROFILES = 4;
 	var isObj$3 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 	var ProfileCapture = class {
@@ -6101,7 +6210,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const owners = new Set();
 			for (const edge of edges) {
 				const node = isObj$3(edge) ? edge.node : null;
-				const owner = ownerOf$1(node);
+				const owner = ownerOf$2(node);
 				const media = toMedia(node);
 				if (!owner || !media) continue;
 				owners.add(owner);
@@ -9311,7 +9420,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				kind: "pill",
 				label: storyAction(p),
 				title: `Draft replies to her ${noun} in RizzBot`,
-				onClick: () => void sendStory(p)
+				onClick: () => askStory(p)
 			};
 			const r = storyRuns.get(who.username);
 			if (!r) return send;
@@ -9331,7 +9440,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				};
 				case "ready": return draftsPill(r.key, r.who, {
 					label: storyAction(p),
-					onClick: () => void sendStory(p)
+					onClick: () => askStory(p)
 				}) ?? send;
 				case "needs-profile": return {
 					kind: "pill",
@@ -9346,7 +9455,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 						r.phase = "ready";
 						return draftsPill(r.key, r.who, {
 							label: storyAction(p),
-							onClick: () => void sendStory(p)
+							onClick: () => askStory(p)
 						}) ?? send;
 					}
 					return {
@@ -9359,15 +9468,67 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					kind: "pill",
 					label: "Not sent · try again",
 					title: r.why ?? "RizzBot could not take it",
-					onClick: () => void sendStory(p)
+					onClick: () => askStory(p)
 				};
 			}
 		}
-		async function sendStory(p) {
+		function videoCover(p, v) {
+			const known = owners.cover(p, v.duration);
+			if (known) return known;
+			owners.notePage(win.document);
+			return owners.cover(p, v.duration);
+		}
+		function askStory(p) {
 			const who = storyOwner(p);
 			if (!who) return;
 			const el = framePicture(win.document);
-			const picture = el ? pictureOf(el, win.document) : null;
+			const video = el?.tagName === "VIDEO" ? el : null;
+			const picture = el ? pictureOf(el, win.document, () => video ? videoCover(p, video) : null) : null;
+			if (!el || !picture) {
+				storyRuns.set(who.username, {
+					phase: "failed",
+					key: `u:${who.username}`,
+					who: {
+						ig_id: who.id,
+						ig_user: who.username
+					},
+					before: null,
+					why: video ? "RizzBot could not get a picture of this video. Add a screenshot of it on her page in RizzBot." : `Nothing to read yet. Let her ${storyNoun(p)} load on screen, then press again.`
+				});
+				refresh();
+				return;
+			}
+			const caption = p.kind === "post" ? capture.whoPosted({ code: p.code })?.post?.caption?.replace(/\s+/g, " ").trim().slice(0, 300) || void 0 : void 0;
+			const [width, height] = video ? [video.videoWidth, video.videoHeight] : [el.naturalWidth, el.naturalHeight];
+			held = true;
+			panel.show({
+				kind: "card",
+				keep: true,
+				title: "Send this to RizzBot?",
+				chip: `@${who.username}`,
+				...video && "url" in picture ? { text: ["The video gave no picture, so this is its cover."] } : {},
+				pictures: [{
+					src: "data" in picture ? picture.data : picture.url,
+					width: width || 9,
+					height: height || 16,
+					...caption ? { caption } : {}
+				}],
+				buttons: [{
+					label: "Send to RizzBot",
+					primary: true,
+					onClick: () => {
+						release();
+						sendStory(p, who, picture, caption);
+					}
+				}, {
+					label: "Cancel",
+					quiet: true,
+					onClick: release
+				}],
+				onClose: release
+			});
+		}
+		async function sendStory(p, who, picture, caption) {
 			const key = `u:${who.username}`;
 			const ask = {
 				ig_id: who.id,
@@ -9381,19 +9542,12 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			};
 			storyRuns.set(who.username, run);
 			const mine = () => storyRuns.get(who.username) === run;
-			if (!picture) {
-				run.phase = "failed";
-				run.why = `Nothing to read yet. Let her ${storyNoun(p)} load on screen, then press again.`;
-				refresh();
-				return;
-			}
 			refresh();
 			const api = createApi(host);
 			try {
 				run.before = (await fetchDrafts(api, ask)).drafts?.id ?? null;
 			} catch {}
 			if (!mine()) return;
-			const caption = p.kind === "post" ? capture.whoPosted({ code: p.code })?.post?.caption ?? void 0 : void 0;
 			try {
 				const r = await api.call("POST", "/api/connect/story-reply", {
 					ig_id: who.id ?? void 0,
