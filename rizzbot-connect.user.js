@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.30.8
+// @version      1.30.9
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -484,7 +484,11 @@
 		description: "Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you.",
 		storage: "ig.",
 		network: ["client.ts", "hook.ts"],
-		presses: ["send.ts", "voice.ts"]
+		presses: [
+			"pause.ts",
+			"send.ts",
+			"voice.ts"
+		]
 	};
 	var site_default = {
 		id: "tinder",
@@ -8604,6 +8608,41 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			hers: fresh.some((m) => m.from === "her")
 		};
 	}
+	function control(doc, label) {
+		for (const el of doc.querySelectorAll(`[aria-label="${label}"]`)) {
+			const b = el.closest("button, [role=\"button\"]");
+			if (b && b.getClientRects().length > 0 && !b.closest("[aria-hidden=\"true\"]")) return b;
+		}
+		return null;
+	}
+	var NOT_PAUSED = {
+		hold() {},
+		play() {}
+	};
+	function pauseStory(win) {
+		let at = null;
+		const press = () => {
+			const pause = control(win.document, "Pause");
+			if (!pause || !win.location.pathname.startsWith("/stories/")) return;
+			at = win.location.pathname;
+			pause.click();
+		};
+		press();
+		if (at === null) return NOT_PAUSED;
+		const again = win.setInterval(() => {
+			if (control(win.document, "Play")) win.clearInterval(again);
+			else press();
+		}, 250);
+		const hold = () => win.clearInterval(again);
+		return {
+			hold,
+			play() {
+				hold();
+				if (win.location.pathname === at) control(win.document, "Play")?.click();
+				at = null;
+			}
+		};
+	}
 	var instagram_exports = __exportAll({
 		ago: () => ago,
 		start: () => start$1,
@@ -9513,6 +9552,11 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const caption = p.kind === "post" ? capture.whoPosted({ code: p.code })?.post?.caption?.replace(/\s+/g, " ").trim().slice(0, 300).replace(/[\uD800-\uDBFF]$/, "") || void 0 : void 0;
 			const [width, height] = video ? [video.videoWidth, video.videoHeight] : [el.naturalWidth, el.naturalHeight];
 			held = true;
+			const paused = p.kind === "post" ? NOT_PAUSED : pauseStory(win);
+			const close = () => {
+				paused.play();
+				release();
+			};
 			panel.show({
 				kind: "card",
 				keep: true,
@@ -9529,15 +9573,16 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					label: "Write drafts",
 					primary: true,
 					onClick: () => {
+						paused.hold();
 						release();
-						sendStory(p, who, picture, caption);
+						sendStory(p, who, picture, caption).finally(() => paused.play());
 					}
 				}, {
 					label: "Cancel",
 					quiet: true,
-					onClick: release
+					onClick: close
 				}],
-				onClose: release
+				onClose: close
 			});
 		}
 		async function sendStory(p, who, picture, caption) {
