@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.30.4
+// @version      1.30.5
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -8191,7 +8191,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		askMs: 2500,
 		answerMs: 12e3,
 		holdMs: 1e4,
-		againMs: 12e3
+		againMs: 12e3,
+		drawMs: 350,
+		allMs: 24e4
 	};
 	var TRIES = 2;
 	var CLIP = "waveform-clip-path-";
@@ -8292,6 +8294,45 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				this.timer = null;
 				this.tick();
 			}, ms);
+		}
+		left(thread) {
+			return Array.from(this.d.wanted(thread)).filter((m) => (this.tries.get(m) ?? 0) < TRIES).length;
+		}
+		async readAll(thread, sleep, step) {
+			const of = this.left(thread);
+			const start = this.d.spot();
+			if (!of || !start || start.thread !== thread || !this.d.allowed()) return;
+			const el = start.scroller;
+			const was = el.scrollTop;
+			const end = this.now() + voiceTiming.allMs;
+			try {
+				let at = 0;
+				let pulled = 0;
+				el.scrollTop = at;
+				await sleep(voiceTiming.drawMs);
+				while (this.now() < end) {
+					const left = this.left(thread);
+					step(of - left, of);
+					if (!left && !this.pending || this.d.spot()?.thread !== thread || !this.d.allowed()) return;
+					if (this.d.win.document.visibilityState === "hidden") return;
+					if (!this.pending && this.windowOpen()) return;
+					if (this.pending || this.due().length) {
+						this.look();
+						await sleep(Math.min(250, voiceTiming.drawMs));
+						continue;
+					}
+					if (pulled < 5 && Math.abs(el.scrollTop) < Math.abs(at) - el.clientHeight * .25) pulled++;
+					else {
+						if (Math.abs(at) + el.clientHeight >= el.scrollHeight - 2) return;
+						pulled = 0;
+						at = Math.max(el.clientHeight - el.scrollHeight, at - Math.max(200, el.clientHeight * .7));
+					}
+					el.scrollTop = at;
+					await sleep(voiceTiming.drawMs);
+				}
+			} finally {
+				el.scrollTop = was;
+			}
 		}
 		more(thread) {
 			if (this.d.win.document.visibilityState === "hidden" || this.d.spot()?.thread !== thread) return false;
@@ -8583,12 +8624,16 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			}
 			return out;
 		}
+		let voicePass = null;
 		const voice = new VoiceReader({
 			win,
 			spot: () => {
 				const open = threadFromPath(win.location.pathname);
-				const her = open && !cardRunning && createApi(host).connected() ? girlOf(open) : null;
-				if (!open || !her?.synced) return null;
+				if (!open || !createApi(host).connected()) return null;
+				const pass = voicePass?.key === keyOf(open) ? voicePass : null;
+				const girl = cardRunning ? null : girlOf(open);
+				const her = pass ?? (girl?.synced ? girl : null);
+				if (!her) return null;
 				const p = chatParts$1(win.document, win);
 				return p?.log && p.scroller && p.owner === her.username.toLowerCase() ? {
 					thread: keyOf(open),
@@ -9867,6 +9912,23 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			partial = !decision.full;
 			const newest = chat.messages[chat.messages.length - 1]?.id ?? null;
 			ctx.newest = newest;
+			if (decision.full) {
+				voicePass = {
+					key: urlId,
+					username: chat.her.username
+				};
+				try {
+					await voice.readAll(urlId, sleep, (done, of) => {
+						if (o.stopped?.()) throw new SyncStopped();
+						o.show(`Reading voice messages (${done} of ${of})`, .88);
+					});
+				} finally {
+					voicePass = null;
+				}
+				const now = dm.thread(urlId);
+				const heard = new Map((now ? messagesOf(now) : []).filter((m) => m.media?.detail).map((m) => [m.id, m]));
+				chat.messages = chat.messages.map((m) => heard.get(m.id) ?? m);
+			}
 			o.show("Sending your chat", .92, true);
 			const body = await api.call("POST", "/api/girls/instagram-chat", { chat: {
 				...chat,
