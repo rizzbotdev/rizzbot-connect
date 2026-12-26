@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.30.3
+// @version      1.30.4
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -8190,7 +8190,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		gapMs: 900,
 		askMs: 2500,
 		answerMs: 12e3,
-		holdMs: 1e4
+		holdMs: 1e4,
+		againMs: 12e3
 	};
 	var TRIES = 2;
 	var CLIP = "waveform-clip-path-";
@@ -8221,6 +8222,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		tries = new Map();
 		since = new Map();
 		last = 0;
+		notBefore = 0;
+		owed = false;
 		timer = null;
 		constructor(d) {
 			this.d = d;
@@ -8234,6 +8237,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		answered(media, ok) {
 			if (this.pending?.media === media) this.pending = null;
 			if (ok) this.tries.delete(media);
+			this.notBefore = 0;
+			this.owed = true;
 			this.look(voiceTiming.gapMs);
 			this.d.settled();
 		}
@@ -8246,18 +8251,30 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const foot = s.scroller.getBoundingClientRect().bottom;
 			return voiceNotes(s.list).filter((n) => n.control && wanted.has(n.media) && (this.tries.get(n.media) ?? 0) < TRIES && n.column.getBoundingClientRect().top <= foot).reverse();
 		}
+		windowOpen() {
+			return Array.from(this.d.win.document.querySelectorAll("[role=\"dialog\"]")).some((w) => w.getClientRects().length > 0 && !w.closest("[aria-hidden=\"true\"]"));
+		}
 		tick() {
 			const now = this.now();
 			const p = this.pending;
 			if (p) {
 				if (now - p.at < (p.asked ? voiceTiming.answerMs : voiceTiming.askMs)) return this.look(250);
 				this.pending = null;
-				if (!p.asked) this.d.forbid();
+				if (!p.asked) {
+					this.d.nothing();
+					this.notBefore = now + voiceTiming.againMs;
+				}
 				this.d.settled();
 			}
-			if (this.d.win.document.visibilityState === "hidden") return;
-			const next = this.due()[0];
-			if (!next) return;
+			const next = this.d.win.document.visibilityState === "hidden" ? void 0 : this.due()[0];
+			if (!next || this.windowOpen()) {
+				if (this.owed) {
+					this.owed = false;
+					this.d.settled();
+				}
+				return next ? this.look(500) : void 0;
+			}
+			if (now < this.notBefore) return this.look(Math.min(500, this.notBefore - now));
 			if (now - this.last < voiceTiming.gapMs) return this.look(voiceTiming.gapMs - (now - this.last));
 			this.last = now;
 			this.tries.set(next.media, (this.tries.get(next.media) ?? 0) + 1);
@@ -8278,7 +8295,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		}
 		more(thread) {
 			if (this.d.win.document.visibilityState === "hidden" || this.d.spot()?.thread !== thread) return false;
-			return this.pending !== null || this.due().length > 0;
+			return this.pending !== null || !this.windowOpen() && this.due().length > 0;
 		}
 		coming(thread, media) {
 			if (!media.length || this.d.win.document.visibilityState === "hidden") return false;
@@ -8442,7 +8459,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 	var lastAtKey = (threadId) => `ig.chatLastAt.${threadId}`;
 	var addedKey = (origin, handle) => `ig.inRizzBot.${origin}.${handle.toLowerCase()}`;
 	var chatOfKey = (herId) => `ig.chatOf.${herId}`;
-	var VOICE_ON = "ig.voiceOn";
+	var VOICE_OFF = "ig.voiceOff";
+	var VOICE_OFF_MS = 864e5;
+	var VOICE_REFUSED = "ig.voiceRefused";
 	var voiceDoneKey = (threadId) => `ig.voiceDone.${threadId}`;
 	var SYNC_ON_LOAD = "ig.syncOnLoad";
 	var FRESH_MS = 15e3;
@@ -8540,7 +8559,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			onHearing: (media) => voice.asked(media),
 			onHeard: ({ media, words }) => {
 				if (words !== null) {
-					if (host.get(VOICE_ON, false) !== true) host.set(VOICE_ON, true);
+					for (const k of [VOICE_OFF, VOICE_REFUSED]) if (host.get(k, null) !== null) host.del(k);
 					const note = dm.noteHeard(media, words);
 					if (note && !words) voiceDone(note.th.key, [note.id]);
 				}
@@ -8581,8 +8600,15 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				const th = dm.thread(id);
 				return new Set(th ? unheard(th, th.nodes.keys()) : []);
 			},
-			allowed: () => host.get(VOICE_ON, false) === true,
-			forbid: () => host.del(VOICE_ON),
+			allowed: () => {
+				const until = host.get(VOICE_OFF, null);
+				return typeof until !== "number" || Date.now() >= until;
+			},
+			nothing: () => {
+				if (host.get(VOICE_REFUSED, null) === null) return host.set(VOICE_REFUSED, true);
+				host.del(VOICE_REFUSED);
+				host.set(VOICE_OFF, Date.now() + VOICE_OFF_MS);
+			},
 			settled: () => scheduleAuto(0)
 		});
 		function noteChats() {
@@ -8848,7 +8874,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const who = host.get(whoKey(th.key), null);
 			if (typeof host.get(syncedKey(th.key), null) !== "number" || !who) return false;
 			if (who.id !== th.her.id) return false;
-			if (!newsOf(th)?.n && (!th.heard.size || voice.more(th.key))) return false;
+			if (th.heard.size) for (const id of voiceDoneOf(th.key)) th.heard.delete(id);
+			if (!newsOf(th)?.n && (!th.heard.size || !messagesOf(th).some((m) => m.media?.detail) || voice.more(th.key))) return false;
 			if (hearing(th)) return false;
 			const p = parkedOf(th.key);
 			if (p && p.newest === newestOf(th)) {
