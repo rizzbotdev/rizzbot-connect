@@ -32,10 +32,11 @@ When she is in RizzBot, two things sit inside her chat:
 - **Her profile:** press **Add @her.name to RizzBot**, check her name, press Add. It sends her profile, posts and highlights. If you have a chat with her, it offers to open and sync it.
 - **Already added:** the badge reads **"Annie is in RizzBot"**. Press it to open her in RizzBot or update her.
 - **Her chat** syncs by itself once it was synced the first time: whenever a message arrives or goes out, RizzBot gets it, with no press, no card and no reload. The badge next to the call button says where it stands (**Synced**, **Syncing**, **Review waiting**) and asks for a press only when it needs one.
+- **Voice notes come with their words.** Press **View transcription** under any voice note once yourself (the first time, Instagram explains it). From then on RizzBot Connect presses it for you in her chats, for her voice notes and yours, and RizzBot gets what was said.
 - **A chat of hers that was never synced** has a row in the card's place: **Sync chat**.
 - A chat with someone who is not in RizzBot is left alone: nothing shows in it and nothing about it is sent.
 
-What it does on Instagram: it reads what Instagram's own page loads (her profile, and the messages of your chats, including the ones that arrive while the page is open), scrolls her grid so more posts load, and makes one kind of read request itself (her highlights). It never opens a chat by itself, never views her current story, never sends a "seen", never follows or likes. It presses one thing of Instagram's, its Send button, and only when you press Send on a draft.
+What it does on Instagram: it reads what Instagram's own page loads (her profile, and the messages of your chats, including the ones that arrive while the page is open), scrolls her grid so more posts load, and makes one kind of read request itself (her highlights). It never opens a chat by itself, never views her current story, never sends a "seen", never follows or likes. It presses two things of Instagram's: its Send button, only when you press Send on a draft, and **View transcription** under a voice note in the chat of a girl in RizzBot, only after you pressed it once yourself.
 
 ## Tinder
 
