@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.30.9
+// @version      1.30.10
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -962,7 +962,8 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		timer = null;
 		onKey = null;
 		keyShield = null;
-		picturesAt = 0;
+		cardAt = 0;
+		looking = false;
 		badgeSig = "";
 		pillClick;
 		cardSig = "";
@@ -999,7 +1000,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				downOnTint = e.target === wrap;
 			});
 			wrap.addEventListener("click", (e) => {
-				if (e.target === wrap && downOnTint && Date.now() - this.picturesAt > 400) this.close();
+				if (e.target === wrap && downOnTint && Date.now() - this.cardAt > 400) this.close();
 				downOnTint = false;
 			});
 			this.wrap = wrap;
@@ -1401,8 +1402,9 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			this.listenForEscape(showing && state.kind === "card" && !!state.onClose);
 			this.keepKeys(showing && state.kind === "card" && !!state.pictures);
 			const looking = showing && state.kind === "card" && !!state.pictures;
-			if (this.picturesAt && !looking) this.keepSecondClick();
-			this.picturesAt = looking ? Date.now() : 0;
+			if (this.looking && !looking) this.keepSecondClick();
+			this.looking = looking;
+			if (showing && !steady) this.cardAt = Date.now();
 			if (state.kind === "pill") {
 				const bw = this.badgeMount();
 				if (!bw) return;
@@ -8617,7 +8619,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 	}
 	var NOT_PAUSED = {
 		hold() {},
-		play() {}
+		play() {},
+		leave() {}
 	};
 	function pauseStory(win) {
 		let at = null;
@@ -8629,17 +8632,28 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		};
 		press();
 		if (at === null) return NOT_PAUSED;
-		const again = win.setInterval(() => {
-			if (control(win.document, "Play")) win.clearInterval(again);
+		const doc = win.document;
+		let timer = win.setInterval(() => {
+			if (control(doc, "Play")) win.clearInterval(timer);
 			else press();
 		}, 250);
-		const hold = () => win.clearInterval(again);
+		const over = () => {
+			win.clearInterval(timer);
+			at = null;
+		};
 		return {
-			hold,
+			leave: over,
+			hold() {
+				win.clearInterval(timer);
+				timer = win.setInterval(() => {
+					if (!control(doc, "Play")) over();
+				}, 250);
+			},
 			play() {
-				hold();
-				if (win.location.pathname === at) control(win.document, "Play")?.click();
-				at = null;
+				if (doc.hidden) return doc.addEventListener("visibilitychange", () => this.play(), { once: true });
+				const typing = doc.activeElement?.matches("textarea, input, [contenteditable=\"true\"]");
+				if (win.location.pathname === at && !typing) control(doc, "Play")?.click();
+				over();
 			}
 		};
 	}
@@ -9575,7 +9589,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					onClick: () => {
 						paused.hold();
 						release();
-						sendStory(p, who, picture, caption).finally(() => paused.play());
+						sendStory(p, who, picture, caption).then((landed) => landed ? paused.leave() : paused.play(), () => paused.play());
 					}
 				}, {
 					label: "Cancel",
@@ -9601,10 +9615,13 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const mine = () => storyRuns.get(who.username) === run;
 			refresh();
 			const api = createApi(host);
+			let failedBefore;
 			try {
-				run.before = (await fetchDrafts(api, ask)).drafts?.id ?? null;
+				const was = await fetchDrafts(api, ask);
+				run.before = was.drafts?.id ?? null;
+				failedBefore = was.failed?.at;
 			} catch {}
-			if (!mine()) return;
+			if (!mine()) return false;
 			try {
 				const r = await api.call("POST", "/api/connect/story-reply", {
 					ig_id: who.id ?? void 0,
@@ -9613,36 +9630,49 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					image: picture,
 					...caption ? { caption } : {}
 				}, 6e4);
-				if (!mine()) return;
+				if (!mine()) return false;
 				run.slug = r.slug;
 				run.phase = "drafting";
 			} catch (e) {
-				if (!mine()) return;
+				if (!mine()) return false;
 				if (e instanceof ApiError && e.status === 404 && e.body?.needs_profile) run.phase = "needs-profile";
 				else {
 					run.phase = "failed";
 					run.why = e instanceof Error ? e.message : "RizzBot could not take it";
 				}
 				refresh();
-				return;
+				return false;
 			}
 			refresh();
 			const end = Date.now() + storyTiming.giveUpMs;
+			let going = false;
 			while (mine() && Date.now() < end) {
 				await sleep(storyTiming.pollMs);
-				if (!mine()) return;
+				if (!mine()) return false;
 				drafts.refresh(key, ask, true);
-				const now = drafts.get(key)?.drafts;
-				if (now && now.id !== run.before) {
+				const a = drafts.get(key);
+				if (a?.drafts && a.drafts.id !== run.before) {
 					run.phase = "ready";
 					refresh();
-					return;
+					return true;
+				}
+				if (a?.drafting) going = true;
+				else if (a?.failed && a.failed.at !== failedBefore) {
+					run.phase = "failed";
+					run.why = a.failed.why;
+					refresh();
+					return false;
+				} else if (going) {
+					storyRuns.delete(who.username);
+					refresh();
+					return false;
 				}
 			}
 			if (mine()) {
 				run.phase = "slow";
 				refresh();
 			}
+			return false;
 		}
 		function showAdded(username, girl) {
 			held = true;
