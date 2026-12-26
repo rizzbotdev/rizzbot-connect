@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.30.2
+// @version      1.30.3
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -484,7 +484,7 @@
 		description: "Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you.",
 		storage: "ig.",
 		network: ["client.ts", "hook.ts"],
-		presses: ["send.ts"]
+		presses: ["send.ts", "voice.ts"]
 	};
 	var site_default = {
 		id: "tinder",
@@ -6351,25 +6351,41 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 	var MAX_BODY$1 = 26214400;
 	var MAX_FRAME = 2097152;
 	var isObj$1 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-	function sendAsked(body) {
+	function variablesOf(body, op) {
 		let params = null;
 		try {
 			if (typeof body === "string") {
-				if (body.length > MAX_FRAME || !body.includes("IGDirectTextSendMutation")) return null;
+				if (body.length > MAX_FRAME || !body.includes(op)) return null;
 				params = new URLSearchParams(body);
 			} else if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) params = body;
-			if (!params || params.get("fb_api_req_friendly_name") !== "IGDirectTextSendMutation") return null;
+			if (!params || params.get("fb_api_req_friendly_name") !== op) return null;
 			const v = JSON.parse(params.get("variables") ?? "");
-			if (!isObj$1(v)) return null;
-			const thread = /^\d{1,40}$/.test(String(v.ig_thread_igid ?? "")) ? String(v.ig_thread_igid) : null;
-			const text = isObj$1(v.text) ? v.text.sensitive_string_value : v.text;
-			return thread && typeof text === "string" && text.trim() ? {
-				thread,
-				text
-			} : null;
+			return isObj$1(v) ? v : null;
 		} catch {
 			return null;
 		}
+	}
+	function sendAsked(body) {
+		const v = variablesOf(body, "IGDirectTextSendMutation");
+		if (!v) return null;
+		const thread = /^\d{1,40}$/.test(String(v.ig_thread_igid ?? "")) ? String(v.ig_thread_igid) : null;
+		const text = isObj$1(v.text) ? v.text.sensitive_string_value : v.text;
+		return thread && typeof text === "string" && text.trim() ? {
+			thread,
+			text
+		} : null;
+	}
+	function wordsAsked(body) {
+		const v = variablesOf(body, "IGDAudioTranscriptionButtonOffMsysMutation");
+		const id = v && isObj$1(v.input) ? String(v.input.media_id ?? "") : "";
+		return /^\d{1,40}$/.test(id) ? id : null;
+	}
+	function wordsAnswered(json) {
+		const data = isObj$1(json) && isObj$1(json.data) ? json.data : null;
+		const got = data && isObj$1(data.xig_media_message_transcription) ? data.xig_media_message_transcription : null;
+		if (!got || !Array.isArray(got.edges)) return null;
+		const node = isObj$1(got.edges[0]) ? got.edges[0].node : null;
+		return typeof node === "string" ? node.trim() : node == null ? "" : null;
 	}
 	function sendAnswered(json) {
 		const data = isObj$1(json) && isObj$1(json.data) ? json.data : null;
@@ -6491,12 +6507,23 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		const existing = INSTALLED$1.get(win);
 		if (existing) return existing;
 		const origin = win.location.origin;
-		const deliver = (url, text, asked = null) => {
-			for (const json of parseBodies(text)) {
-				if (asked && more.onSent) try {
+		const deliver = (url, text, asked, ok) => {
+			const docs = parseBodies(text);
+			if (asked && "note" in asked) {
+				try {
+					const words = ok ? docs.map(wordsAnswered).find((w) => w !== null) : null;
+					more.onHeard?.({
+						media: asked.note,
+						words: words ?? null
+					});
+				} catch {}
+				return;
+			}
+			for (const json of docs) {
+				if (asked && ok && more.onSent) try {
 					const answer = sendAnswered(json);
 					if (answer) more.onSent({
-						...asked,
+						...asked.sent,
 						...answer
 					});
 				} catch {}
@@ -6508,14 +6535,19 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		const askedOf = (body) => {
 			try {
 				const a = more.onSent || more.onAsked ? sendAsked(body) : null;
-				if (!a) return null;
-				const asked = {
-					...a,
-					askedAt: win.performance.now(),
-					path: String(win.location.pathname ?? "")
-				};
-				more.onAsked?.(asked);
-				return asked;
+				if (a) {
+					const sent = {
+						...a,
+						askedAt: win.performance.now(),
+						path: String(win.location.pathname ?? "")
+					};
+					more.onAsked?.(sent);
+					return { sent };
+				}
+				const note = more.onHeard || more.onHearing ? wordsAsked(body) : null;
+				if (!note) return null;
+				more.onHearing?.(note);
+				return { note };
 			} catch {
 				return null;
 			}
@@ -6527,7 +6559,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			p.then((resp) => {
 				try {
 					const url = resp.url || (typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
-					if (isApiUrl(url, origin)) boundedText(resp.clone()).then((t) => t !== null && deliver(url, t, resp.ok ? asked : null), () => {});
+					if (isApiUrl(url, origin)) boundedText(resp.clone()).then((t) => t !== null && deliver(url, t, asked, resp.ok), () => {});
 				} catch {}
 			}, () => {});
 			return p;
@@ -6551,7 +6583,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 						try {
 							const url = urls.get(this) ?? "";
 							const asked = askedBy.get(this) ?? null;
-							if (isApiUrl(url, origin) && (this.responseType === "" || this.responseType === "text")) deliver(url, this.responseText, this.status >= 200 && this.status < 300 ? asked : null);
+							if (isApiUrl(url, origin) && (this.responseType === "" || this.responseType === "text")) deliver(url, this.responseText, asked, this.status >= 200 && this.status < 300);
 						} catch {}
 					});
 				}
@@ -6816,6 +6848,12 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			...body.story ? { story: body.story } : {}
 		};
 	}
+	function voiceIdOf(node) {
+		const content = isObj(node) && isObj(node.content) ? node.content : null;
+		if (!content || CONTENT_KINDS[str$2(content.__typename) ?? ""] !== "voice note") return null;
+		const first = Array.isArray(content.audio_attachments) ? content.audio_attachments[0] : null;
+		return isObj(first) ? idStr(first.attachment_fbid) : null;
+	}
 	var HANDLE = /^[a-z0-9._]{1,30}$/;
 	var olderOf = (info) => typeof info.has_next_page === "boolean" ? info.has_next_page : null;
 	var ASKED_KEPT = 50;
@@ -6881,6 +6919,18 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		noteAsked(m) {
 			this.asked.push(m);
 			if (this.asked.length > ASKED_KEPT) this.asked.splice(0, this.asked.length - ASKED_KEPT);
+		}
+		noteHeard(media, words) {
+			for (const th of this.threads) for (const [id, n] of th.nodes) {
+				if (voiceIdOf(n) !== media) continue;
+				if (words) th.heard.set(id, words);
+				this.version++;
+				return {
+					th,
+					id
+				};
+			}
+			return null;
 		}
 		askedSince(id, askedAt) {
 			return this.ofChat(this.asked, id).filter((a) => a.askedAt >= askedAt);
@@ -6970,7 +7020,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					detailAt: 0,
 					pages: 0,
 					gap: false,
-					ages: new Map()
+					ages: new Map(),
+					heard: new Map()
 				};
 				this.threads.push(th);
 			}
@@ -7042,7 +7093,13 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		let i = 0;
 		for (const [id, n] of th.nodes) {
 			const m = slideMessageOf(n, th.viewerFbid, th.her?.id ?? null);
-			if (m) out.push({
+			if (!m) continue;
+			const words = m.media?.kind === "voice note" ? th.heard.get(id) : void 0;
+			if (words) m.media = {
+				kind: "voice note",
+				detail: cut$1(words, TEXT_MAX)
+			};
+			out.push({
 				m,
 				age: th.ages.get(id) ?? 0,
 				i: i++
@@ -7306,7 +7363,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 	var MESSAGES = "[data-pagelet=\"IGDMessagesList\"]";
 	var COMPOSER = "[data-pagelet=\"IGDComposerForCannes\"]";
 	var FIELD = "[contenteditable=\"true\"][role=\"textbox\"]";
-	var CONTROL = "[role=\"button\"], button";
+	var CONTROL$1 = "[role=\"button\"], button";
 	var found = new WeakMap();
 	function inColumn(composer, sel) {
 		for (let n = composer.parentElement; n; n = n.parentElement) {
@@ -7396,7 +7453,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		};
 	}
 	function controlsOf(parts) {
-		return new Set(parts.row.querySelectorAll(CONTROL));
+		return new Set(parts.row.querySelectorAll(CONTROL$1));
 	}
 	var ZERO_WIDTH$1 = new RegExp(String.fromCharCode(8203), "g");
 	function wordsOf(el) {
@@ -7420,7 +7477,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		const labelled = parts.row.querySelector("[role=\"button\"][aria-label=\"Send\"]");
 		if (labelled) return labelled;
 		if (!before) return null;
-		const fresh = Array.from(parts.row.querySelectorAll(CONTROL)).filter((b) => !before.has(b) && (parts.field.compareDocumentPosition(b) & 4) !== 0);
+		const fresh = Array.from(parts.row.querySelectorAll(CONTROL$1)).filter((b) => !before.has(b) && (parts.field.compareDocumentPosition(b) & 4) !== 0);
 		return fresh.length === 1 ? fresh[0] : null;
 	}
 	function fromOf(win, article, list, her) {
@@ -8129,12 +8186,120 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			key
 		};
 	}
+	var voiceTiming = {
+		gapMs: 900,
+		askMs: 2500,
+		answerMs: 12e3,
+		holdMs: 1e4
+	};
+	var TRIES = 2;
+	var CLIP = "waveform-clip-path-";
+	var CONTROL = "[role=\"button\"], button";
+	function voiceNotes(root) {
+		const out = [];
+		for (const clip of Array.from(root.querySelectorAll(`[id^="${CLIP}"]`))) {
+			const media = clip.id.slice(19);
+			if (!/^\d{1,40}$/.test(media)) continue;
+			let box = clip.parentElement;
+			while (box && box !== root && !box.querySelector("[role=\"slider\"]")) box = box.parentElement;
+			const column = box && box !== root ? box.parentElement : null;
+			if (!box || !column) continue;
+			const after = box.nextElementSibling;
+			const found = after ? after.matches(CONTROL) ? after : after.querySelector(CONTROL) : null;
+			const control = found && found.getAttribute("aria-disabled") !== "true" && !found.hasAttribute("disabled") ? found : null;
+			out.push({
+				media,
+				column,
+				control
+			});
+		}
+		return out;
+	}
+	var VoiceReader = class {
+		d;
+		pending = null;
+		tries = new Map();
+		since = new Map();
+		last = 0;
+		timer = null;
+		constructor(d) {
+			this.d = d;
+		}
+		now() {
+			return this.d.now ? this.d.now() : Date.now();
+		}
+		asked(media) {
+			if (this.pending?.media === media) this.pending.asked = true;
+		}
+		answered(media, ok) {
+			if (this.pending?.media === media) this.pending = null;
+			if (ok) this.tries.delete(media);
+			this.look(voiceTiming.gapMs);
+			this.d.settled();
+		}
+		due() {
+			if (!this.d.allowed()) return [];
+			const s = this.d.spot();
+			if (!s) return [];
+			const wanted = this.d.wanted(s.thread);
+			if (!wanted.size) return [];
+			const foot = s.scroller.getBoundingClientRect().bottom;
+			return voiceNotes(s.list).filter((n) => n.control && wanted.has(n.media) && (this.tries.get(n.media) ?? 0) < TRIES && n.column.getBoundingClientRect().top <= foot).reverse();
+		}
+		tick() {
+			const now = this.now();
+			const p = this.pending;
+			if (p) {
+				if (now - p.at < (p.asked ? voiceTiming.answerMs : voiceTiming.askMs)) return this.look(250);
+				this.pending = null;
+				if (!p.asked) this.d.forbid();
+				this.d.settled();
+			}
+			if (this.d.win.document.visibilityState === "hidden") return;
+			const next = this.due()[0];
+			if (!next) return;
+			if (now - this.last < voiceTiming.gapMs) return this.look(voiceTiming.gapMs - (now - this.last));
+			this.last = now;
+			this.tries.set(next.media, (this.tries.get(next.media) ?? 0) + 1);
+			this.pending = {
+				media: next.media,
+				at: now,
+				asked: false
+			};
+			next.control.click();
+			this.look(250);
+		}
+		look(ms = 0) {
+			if (this.timer !== null) return;
+			this.timer = this.d.win.setTimeout(() => {
+				this.timer = null;
+				this.tick();
+			}, ms);
+		}
+		more(thread) {
+			if (this.d.win.document.visibilityState === "hidden" || this.d.spot()?.thread !== thread) return false;
+			return this.pending !== null || this.due().length > 0;
+		}
+		coming(thread, media) {
+			if (!media.length || this.d.win.document.visibilityState === "hidden") return false;
+			if (this.d.spot()?.thread !== thread) return false;
+			const due = new Set(this.due().map((n) => n.media));
+			const now = this.now();
+			return media.some((m) => {
+				if (this.pending?.media !== m && !due.has(m)) return false;
+				const from = this.since.get(m) ?? now;
+				this.since.set(m, from);
+				return now - from < voiceTiming.holdMs;
+			});
+		}
+	};
 	var ENDS = 10;
 	var ENDS_SEP = "␞";
 	var liveTiming = { settleMs: 1200 };
 	var WHEN = String.raw`(just now|now|today|yesterday|\d+\s*[a-z]+(\s+ago)?|[a-z]+day|\d{1,2}:\d{2}(\s*[ap]m)?)`;
 	var STATUS = new RegExp(String.raw`^((seen|sent|delivered|opened|read)(\s+${WHEN})?|sending|typing|active(\s+${WHEN})?)[.…]*$`, "i");
 	function paneReading(pane) {
+		const voices = new Map(voiceNotes(pane).map((v) => [v.column, `voice:${v.media}`]));
 		const tail = [];
 		const head = [];
 		const piece = (n) => {
@@ -8143,6 +8308,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				return t && !STATUS.test(t) ? t.slice(0, 80) : null;
 			}
 			if (n.nodeType !== 1) return null;
+			const voice = voices.get(n);
+			if (voice) return voice;
 			const tag = n.tagName;
 			if (tag === "IMG") {
 				const src = n.getAttribute("src") ?? "";
@@ -8242,15 +8409,21 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			return this.base === null ? "unknown" : "same";
 		}
 	};
+	function freshAfter(messages, last, lastAt) {
+		const at = messages.findIndex((m) => m.id === last);
+		return {
+			fresh: at >= 0 ? messages.slice(at + 1) : lastAt !== null ? messages.filter((m) => m.at !== null && Date.parse(m.at) > lastAt) : messages,
+			held: at >= 0
+		};
+	}
 	function newSince(th, last, lastAt = null) {
 		if (!th?.detailAt || !last) return null;
 		const messages = messagesOf(th);
 		if (!messages.length) return null;
-		const at = messages.findIndex((m) => m.id === last);
-		const fresh = at >= 0 ? messages.slice(at + 1) : lastAt !== null ? messages.filter((m) => m.at !== null && Date.parse(m.at) > lastAt) : messages;
+		const { fresh, held } = freshAfter(messages, last, lastAt);
 		return {
 			n: fresh.length,
-			more: at < 0 && fresh.length === messages.length || th.gap && fresh.length > 0,
+			more: !held && fresh.length === messages.length || th.gap && fresh.length > 0,
 			hers: fresh.some((m) => m.from === "her")
 		};
 	}
@@ -8269,6 +8442,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 	var lastAtKey = (threadId) => `ig.chatLastAt.${threadId}`;
 	var addedKey = (origin, handle) => `ig.inRizzBot.${origin}.${handle.toLowerCase()}`;
 	var chatOfKey = (herId) => `ig.chatOf.${herId}`;
+	var VOICE_ON = "ig.voiceOn";
+	var voiceDoneKey = (threadId) => `ig.voiceDone.${threadId}`;
 	var SYNC_ON_LOAD = "ig.syncOnLoad";
 	var FRESH_MS = 15e3;
 	var CHAT_LOAD_MS = 2e4;
@@ -8335,6 +8510,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (dm.ingest(json)) {
 				noteChats();
 				scheduleAuto();
+				voice.look(300);
 				scheduleRefresh();
 			}
 			if (capture.ingest(json) && !held) scheduleRefresh();
@@ -8359,7 +8535,55 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				if (!dm.live(record)) return;
 				scheduleAuto();
 				scheduleRefresh();
+				voice.look(300);
+			},
+			onHearing: (media) => voice.asked(media),
+			onHeard: ({ media, words }) => {
+				if (words !== null) {
+					if (host.get(VOICE_ON, false) !== true) host.set(VOICE_ON, true);
+					const note = dm.noteHeard(media, words);
+					if (note && !words) voiceDone(note.th.key, [note.id]);
+				}
+				voice.answered(media, words !== null);
+				scheduleRefresh();
 			}
+		});
+		const voiceDoneOf = (id) => {
+			const v = host.get(voiceDoneKey(id), []);
+			return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+		};
+		function voiceDone(id, ids) {
+			if (ids.length) host.set(voiceDoneKey(id), [...new Set([...voiceDoneOf(id), ...ids])].slice(-300));
+		}
+		function unheard(th, ids) {
+			const done = new Set(voiceDoneOf(th.key));
+			const out = [];
+			for (const id of ids) {
+				const media = th.heard.has(id) || done.has(id) ? null : voiceIdOf(th.nodes.get(id));
+				if (media) out.push(media);
+			}
+			return out;
+		}
+		const voice = new VoiceReader({
+			win,
+			spot: () => {
+				const open = threadFromPath(win.location.pathname);
+				const her = open && !cardRunning && createApi(host).connected() ? girlOf(open) : null;
+				if (!open || !her?.synced) return null;
+				const p = chatParts$1(win.document, win);
+				return p?.log && p.scroller && p.owner === her.username.toLowerCase() ? {
+					thread: keyOf(open),
+					list: p.log,
+					scroller: p.scroller
+				} : null;
+			},
+			wanted: (id) => {
+				const th = dm.thread(id);
+				return new Set(th ? unheard(th, th.nodes.keys()) : []);
+			},
+			allowed: () => host.get(VOICE_ON, false) === true,
+			forbid: () => host.del(VOICE_ON),
+			settled: () => scheduleAuto(0)
 		});
 		function noteChats() {
 			const th = dm.thread(threadFromPath(win.location.pathname));
@@ -8624,14 +8848,18 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const who = host.get(whoKey(th.key), null);
 			if (typeof host.get(syncedKey(th.key), null) !== "number" || !who) return false;
 			if (who.id !== th.her.id) return false;
-			const news = newsOf(th);
-			if (!news || news.n === 0) return false;
+			if (!newsOf(th)?.n && (!th.heard.size || voice.more(th.key))) return false;
+			if (hearing(th)) return false;
 			const p = parkedOf(th.key);
 			if (p && p.newest === newestOf(th)) {
 				if (p.retryAt > 0) return Date.now() >= p.retryAt;
 				return p.state.kind === "stuck" && messagesOf(th).length > (p.held ?? 0);
 			}
 			return true;
+		}
+		function hearing(th) {
+			const last = lastOf(th.key);
+			return voice.coming(th.key, unheard(th, freshAfter(messagesOf(th), last.id, last.at).fresh.map((m) => m.id)));
 		}
 		const autoDue = () => createApi(host).connected() ? dm.all().filter((th) => autoDueFor(th)) : [];
 		function scheduleAuto(delay = timing$1.autoMs) {
@@ -8665,7 +8893,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			} finally {
 				autoRunning = false;
 			}
-			if (autoDue().length) scheduleAuto();
+			if (autoDue().length || dm.all().some((th) => typeof host.get(syncedKey(th.key), null) === "number" && hearing(th))) scheduleAuto();
 			armRetry();
 		}
 		let retryTimer = null;
@@ -8693,6 +8921,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				host.del(lastKey(urlId));
 				host.del(lastAtKey(urlId));
 			}
+			const said = chat.messages.filter((m) => m.media?.detail).map((m) => m.id);
+			voiceDone(urlId, said);
+			for (const id of said) dm.thread(urlId)?.heard.delete(id);
 			host.set(whoKey(urlId), {
 				id: chat.her.id,
 				username: chat.her.username,
@@ -8742,7 +8973,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				syncedKey(urlId),
 				lastKey(urlId),
 				lastAtKey(urlId),
-				heldKey(urlId)
+				heldKey(urlId),
+				voiceDoneKey(urlId)
 			]) host.del(k);
 			return "gone";
 		}
@@ -8792,7 +9024,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				newest = top?.id ?? newest;
 				const markAt = timeOf(mark.at);
 				const topAt = timeOf(top?.at);
-				if (mark.ig_id && markAt !== null && topAt !== null && markAt >= topAt && !chat.messages.some((m) => m.id === mark.ig_id)) {
+				if (mark.ig_id && markAt !== null && topAt !== null && markAt >= topAt && !chat.messages.some((m) => m.id === mark.ig_id || m.media?.detail)) {
 					noteLast(urlId, mark.ig_id, markAt);
 					host.del(heldKey(urlId));
 					if (newestOf(dm.thread(urlId)) === newest) screenSynced(urlId);
@@ -8883,7 +9115,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (due) scheduleAuto();
 			const badge = autoBadge({
 				auto: parkedOf(threadId)?.state ?? null,
-				syncing: !!who && (autoBusy.has(threadId) || due),
+				syncing: !!who && (autoBusy.has(threadId) || due || !!th && hearing(th)),
 				behind: b
 			});
 			if (badge.act === "review") return plain({
@@ -8934,6 +9166,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const threadId = threadFromPath(win.location.pathname);
 			if (!threadId) return;
 			if (girlOf(threadId)) ui?.draw();
+			voice.look();
 			if (held) return;
 			const th = dm.thread(threadId);
 			if ((th?.detailAt ? live.tick(threadId, String(th.detailAt), th.pages, readingNow()) : false) || dm.version !== drawnVersion) {
@@ -9851,7 +10084,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			},
 			settled: (thread) => {
 				const th = dm.thread(thread);
-				return !autoBusy.has(th?.key ?? thread) && !(th && autoDueFor(th));
+				return !autoBusy.has(th?.key ?? thread) && !(th && (autoDueFor(th) || hearing(th)));
 			},
 			showConnect,
 			redraw: () => {
