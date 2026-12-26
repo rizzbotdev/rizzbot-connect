@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.30.7
+// @version      1.30.8
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -830,16 +830,18 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
   background: linear-gradient(180deg, rgb(24 24 30 / .72), rgb(12 12 16 / .8)); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5);
   border: 1px solid rgb(255 255 255 / .14); border-top: 2px solid rgb(244 63 94 / .85); box-shadow: 0 18px 44px rgb(0 0 0 / .45), inset 0 1px 0 rgb(255 255 255 / .08);
   transform-origin: top right; }
-/* the entrance plays when it opens, never on a redraw (a grade landing, Copy, Sent) */
+/* the entrance plays when it opens, never on a redraw (a grade landing) */
 .drop.enter { animation: dropin .16s ease-out; }
 @keyframes dropin { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
 .dl { display: flex; align-items: center; gap: 8px; padding: 6px; }
 .dl + .dl { border-top: 1px solid rgb(255 255 255 / .07); }
-.dl.sent .bubbles { opacity: .45; }
 .grade { width: 22px; height: 22px; flex: none; display: grid; place-items: center; }
 .grade img { width: 22px; height: 22px; display: block; }
 .grade .spin { width: 13px; height: 13px; border-color: rgb(255 255 255 / .15); border-top-color: rgb(255 255 255 / .55); }
 .bubbles { flex: 1; min-width: 0; display: grid; gap: 3px; justify-items: end; }
+/* a bubble with its Copy at the right */
+.bl { display: flex; align-items: center; justify-content: flex-end; gap: 8px; max-width: 100%; }
+.bl .bub { min-width: 0; }
 /* the suggestion green of her RizzBot page */
 /* RizzBot's own suggestion bubble (globals.css .bubble-suggest): the deep
    emerald, so white text reads at full strength (the bright green washed it out) */
@@ -856,16 +858,12 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
   font: 500 11px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; white-space: nowrap; pointer-events: none; box-shadow: 0 1px 4px rgb(0 0 0 / .35); animation: cpin .2s ease-out; }
 .cp svg { width: 10px; height: 10px; }
 @keyframes cpin { from { opacity: 0; transform: translateY(4px); } }
-.why { font-size: 12px; color: #fca5a5; }
 .ghost { max-width: 100%; padding: 6px 12px; border: 1px dashed hsl(38 92% 60% / .65); border-radius: 16px 16px 6px 16px; color: hsl(38 92% 60%); font-size: 13px; line-height: 1.4; }
 .hwhy { font-size: 12px; line-height: 1.4; color: rgb(255 255 255 / .6); text-align: right; }
 .ib { width: 30px; height: 30px; border-radius: 9px; border: 0; display: grid; place-items: center; background: rgb(255 255 255 / .07); color: #d6d6dc; cursor: pointer; flex: none; transition: background .15s, color .15s; }
-.ib:hover:not(:disabled) { background: rgb(255 255 255 / .14); color: #fff; }
-.ib:disabled { cursor: default; }
+.ib:hover { background: rgb(255 255 255 / .14); color: #fff; }
 .ib:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 .ib svg { width: 15px; height: 15px; }
-.ib.done { color: var(--ok); background: rgb(34 197 94 / .12); }
-.ib .spin { width: 13px; height: 13px; }
 .dfoot { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 6px 2px; font-size: 12.5px; color: var(--faint); }
 .dfoot .gs { display: inline-flex; align-items: center; gap: 6px; }
 .dfoot .gs .spin { width: 11px; height: 11px; border-color: rgb(255 255 255 / .15); border-top-color: rgb(255 255 255 / .55); }
@@ -891,7 +889,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		retry: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>`,
 		plus: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`,
 		down: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`,
-		send: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.54 21.69a.5.5 0 0 0 .94-.03l6.5-19a.5.5 0 0 0-.64-.64l-19 6.5a.5.5 0 0 0-.02.94l7.93 3.18a2 2 0 0 1 1.11 1.11z"/><path d="m21.85 2.15-10.94 10.94"/></svg>`,
+		copy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/></svg>`,
 		user: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>`,
 		back: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>`,
 		find: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>`,
@@ -1026,6 +1024,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				"mousedown",
 				"keydown"
 			]) wrap.addEventListener(t, (e) => e.stopPropagation());
+			host.setAttribute("style", "position:fixed;top:0;right:0");
 			this.dropHost = host;
 			this.dropWrap = wrap;
 			return wrap;
@@ -1036,7 +1035,8 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			if (!host?.isConnected || !chip?.isConnected) return;
 			const r = chip.getBoundingClientRect();
 			const vw = this.doc.documentElement.clientWidth || this.doc.defaultView?.innerWidth || 0;
-			const style = `position:fixed;top:${Math.round(r.bottom + 6)}px;right:${Math.max(8, Math.round(vw - r.right))}px;z-index:2147483647`;
+			const room = vw - host.getBoundingClientRect().width - 8;
+			const style = `position:fixed;top:${Math.round(r.bottom + 6)}px;right:${Math.max(8, Math.round(Math.min(vw - r.right, room)))}px;z-index:2147483647`;
 			if (host.getAttribute("style") !== style) host.setAttribute("style", style);
 		}
 		listenForOutside(on) {
@@ -1239,17 +1239,6 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			box.setAttribute("role", "region");
 			box.setAttribute("aria-label", d.lines.length ? "Her drafts" : "RizzBot Connect");
 			const now = () => this.currentDrop();
-			const icon = (cls, svg, label, onClick, disabled = false, k = "") => {
-				const b = el("button", `ib${cls}`);
-				b.type = "button";
-				if (k) b.dataset.k = k;
-				setMarkup(b, svg);
-				b.title = label;
-				b.setAttribute("aria-label", label);
-				b.disabled = disabled;
-				b.addEventListener("click", onClick);
-				return b;
-			};
 			if (d.hold) {
 				const row = el("div", "dl hold");
 				const bubbles = el("div", "bubbles");
@@ -1259,7 +1248,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				box.appendChild(row);
 			}
 			d.lines.forEach((line, i) => {
-				const row = el("div", `dl${line.state === "sent" ? " sent" : ""}`);
+				const row = el("div", "dl");
 				if (line.grade === "pending") {
 					const g = el("span", "grade");
 					g.title = "Grading";
@@ -1282,20 +1271,27 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 					btn.dataset.k = `b${i}.${j}`;
 					btn.title = "Copy";
 					btn.setAttribute("aria-label", `Copy: ${b}`);
-					btn.addEventListener("click", () => {
+					const copy = el("button", "ib");
+					copy.type = "button";
+					copy.dataset.k = `c${i}.${j}`;
+					setMarkup(copy, SVG.copy);
+					copy.title = "Copy";
+					copy.setAttribute("aria-label", "Copy");
+					const press = () => {
 						const d2 = now();
 						if (!d2) return;
 						Promise.resolve(d2.onCopy(i, j)).then((ok) => {
 							if (ok && btn.isConnected) this.flashCopied(btn);
 						}, () => {});
-					});
-					bubbles.appendChild(btn);
+					};
+					btn.addEventListener("click", press);
+					copy.addEventListener("click", press);
+					const one = el("div", "bl");
+					one.appendChild(btn);
+					one.appendChild(copy);
+					bubbles.appendChild(one);
 				});
-				if (line.state === "failed" && line.why) bubbles.appendChild(el("div", "why", line.why));
 				row.appendChild(bubbles);
-				const busy = line.state === "sending";
-				const done = line.state === "sent";
-				row.appendChild(icon(done ? " done" : "", busy ? `<span class="spin"></span>` : done ? SVG.ok : SVG.send, done ? "Recorded as sent" : busy ? "Recording it" : "I sent this", () => now()?.onSent(i), busy || done, `sent${i}`));
 				box.appendChild(row);
 			});
 			const foot = el("div", "dfoot");
@@ -1326,7 +1322,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			wrap.appendChild(box);
 			this.placeDrop();
 			this.listenForOutside(true);
-			if (refocus) refocusIn(wrap, refocus) || refocusIn(wrap, refocus.replace(/^sent(\d+)$/, "b$1.0"));
+			if (refocus) refocusIn(wrap, refocus);
 		}
 		flashCopied(btn) {
 			try {
@@ -1892,7 +1888,6 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 					then: str$4(o.then)?.trim() ?? null
 				}] : [];
 			});
-			const rt = d.replies_to;
 			const h = d.hold;
 			if (lines.length) drafts = {
 				id: str$4(d.id),
@@ -1901,10 +1896,6 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				words: str$4(d.thoughts)?.trim() ?? null,
 				ask: str$4(d.ask)?.trim() ?? null,
 				worked: typeof d.worked === "number" && Number.isInteger(d.worked) && d.worked >= 1 ? d.worked : null,
-				replies_to: rt && str$4(rt.kind) ? {
-					kind: str$4(rt.kind),
-					what: str$4(rt.what) ?? ""
-				} : null,
 				hold: h && str$4(h.title) ? {
 					kind: h.kind === "react" || h.kind === "wait" ? h.kind : "no_reply",
 					title: str$4(h.title),
@@ -1987,7 +1978,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			suggestion_id: drafts.id,
 			candidate_index: line.index,
 			bubbles: true,
-			...app ? { app } : {}
+			app
 		}, 3e4);
 	}
 	function staleSets(host, key, kept = 60) {
@@ -2258,11 +2249,10 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		o;
 		open = null;
 		snapshot = null;
-		states = new Map();
 		constructor(o) {
 			this.o = o;
 		}
-		pill(key, who, origin, extra, app) {
+		pill(key, who, origin, extra) {
 			if (this.open !== null && this.open !== key) this.close(false);
 			const fresh = this.o.watch.get(key);
 			let answer = fresh;
@@ -2278,20 +2268,13 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				return null;
 			}
 			const d = answer.drafts;
-			const sentOn = app === void 0 || d.replies_to ? this.o.app : app;
-			const isOpen = this.open === key;
 			const drop = {
-				open: isOpen,
+				open: this.open === key,
 				onToggle: () => this.open === key ? this.close(true) : this.openFor(key, who, answer),
-				lines: d.lines.map((l) => {
-					const s = isOpen ? this.states.get(l.index) : void 0;
-					return {
-						text: l.text,
-						grade: l.grade ?? (d.grading ? "pending" : null),
-						state: s?.kind ?? "idle",
-						...s?.kind === "failed" ? { why: s.why } : {}
-					};
-				}),
+				lines: d.lines.map((l) => ({
+					text: l.text,
+					grade: l.grade ?? (d.grading ? "pending" : null)
+				})),
 				hold: d.hold ?? null,
 				note: d.grading && !d.lines.every((l) => l.grade) ? {
 					text: "grading",
@@ -2306,7 +2289,6 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 					}
 				}] : [],
 				onCopy: (i, j) => this.copy(key, d.lines[i], j),
-				onSent: (i) => void this.sent(key, who, d.lines[i], sentOn),
 				onClose: () => this.close(true)
 			};
 			return {
@@ -2318,9 +2300,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			};
 		}
 		openFor(key, who, answer) {
-			if (this.open !== key) this.states.clear();
 			this.open = key;
-			this.whos.set(key, who);
 			this.snapshot = {
 				key,
 				answer
@@ -2329,45 +2309,15 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			this.o.onChange();
 		}
 		close(redraw) {
-			const key = this.open;
-			const who = this.snapshot && key ? this.whoFor(key) : null;
-			if (key && who && [...this.states.values()].some((s) => s.kind === "sent")) this.o.watch.refresh(key, who, true);
 			this.open = null;
 			this.snapshot = null;
-			this.states.clear();
 			if (redraw) this.o.onChange();
-		}
-		whos = new Map();
-		whoFor(key) {
-			return this.whos.get(key) ?? null;
 		}
 		async copy(key, line, bubble) {
 			if (this.open !== key) return false;
 			const text = bubblesOf(line.text)[bubble];
 			if (text === void 0) return false;
 			return copyText(this.o.doc, text);
-		}
-		async sent(key, who, line, app) {
-			this.whos.set(key, who);
-			const answer = this.snapshot?.key === key ? this.snapshot.answer : this.o.watch.get(key);
-			if (this.open !== key || !answer?.girl || !answer.drafts) return;
-			const st = this.states.get(line.index)?.kind;
-			if (st === "sending" || st === "sent") return;
-			this.states.set(line.index, { kind: "sending" });
-			this.o.onChange();
-			const setId = answer.drafts.id;
-			const still = () => this.open === key && this.snapshot?.answer.drafts?.id === setId;
-			try {
-				await sendDraft(this.o.api(), answer.girl.slug, answer.drafts, line, app);
-				if (still()) this.states.set(line.index, { kind: "sent" });
-				this.o.watch.refresh(key, who, true);
-			} catch (e) {
-				if (still()) this.states.set(line.index, {
-					kind: "failed",
-					why: e instanceof Error ? e.message : "RizzBot could not record it"
-				});
-			}
-			this.o.onChange();
 		}
 	};
 	var APP_NAMES = {
@@ -8714,14 +8664,12 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		const quiet = new QuietLook(win);
 		const dropdown = new DraftsDrop({
 			doc: win.document,
-			api: () => createApi(host),
 			watch: drafts,
-			app: "instagram",
 			onChange: () => refresh()
 		});
-		function draftsPill(key, who, extra, app = "instagram") {
+		function draftsPill(key, who, extra) {
 			drafts.refresh(key, who);
-			return dropdown.pill(key, who, createApi(host).origin, extra, app);
+			return dropdown.pill(key, who, createApi(host).origin, extra);
 		}
 		const storyRuns = new Map();
 		const live = new LiveChat();
@@ -8957,7 +8905,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				}, {
 					label: "Update",
 					onClick: () => void run(username, g.name, null)
-				}, null);
+				});
 				if (pill) return pill;
 				return {
 					kind: "pill",
@@ -9179,6 +9127,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				drafts.forget(k, asked, newest?.from === "her");
 				for (const a of dm.thread(urlId)?.aliases ?? [urlId]) if (`t:${a}` !== k && drafts.get(`t:${a}`)) drafts.forget(`t:${a}`, asked, newest?.from === "her");
 			}
+			const byName = `u:${chat.her.username.toLowerCase()}`;
+			if (drafts.get(byName)) drafts.refresh(byName, asked, true);
 			if (answer.drafting) drafts.expect(k, asked);
 			else drafts.refresh(k, asked, true);
 			if (newest?.from !== "her" || answer.drafting) quiet.cancel(k);
@@ -9388,7 +9338,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				}],
 				openHref: page,
 				onCopy: () => false,
-				onSent: () => {},
 				onClose: () => {
 					menuOpen = null;
 					refresh();
