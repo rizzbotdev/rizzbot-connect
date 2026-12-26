@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.30.6
+// @version      1.30.7
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -763,6 +763,8 @@ input:focus { border-color: var(--rose); box-shadow: 0 0 0 4px rgb(244 63 94 / .
 .pick .hit { font-size: 11px; font-weight: 650; color: #4ade80; white-space: nowrap; }
 .nobody { padding: 22px 10px; text-align: center; color: #8a8a93; font-size: 13.5px; }
 /* the pictures about to be sent: the whole picture, never cropped */
+.mod.look { scrollbar-width: thin; scrollbar-color: #2a2a31 transparent; }
+.look .btn.rose:disabled { color: #fff; }
 .shots { display: grid; gap: 12px; justify-items: center; margin-bottom: 6px; }
 .shot { display: grid; gap: 8px; justify-items: center; width: 100%; }
 .shot .pic { display: grid; place-items: center; border-radius: 14px; object-fit: contain; background: var(--tile); color: #8a8a93; font-size: 13.5px; text-align: center; }
@@ -958,6 +960,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		timer = null;
 		onKey = null;
 		keyShield = null;
+		picturesAt = 0;
 		badgeSig = "";
 		pillClick;
 		cardSig = "";
@@ -994,7 +997,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				downOnTint = e.target === wrap;
 			});
 			wrap.addEventListener("click", (e) => {
-				if (e.target === wrap && downOnTint) this.close();
+				if (e.target === wrap && downOnTint && Date.now() - this.picturesAt > 400) this.close();
 				downOnTint = false;
 			});
 			this.wrap = wrap;
@@ -1124,10 +1127,47 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				this.onKey = null;
 			}
 		}
+		keepSecondClick() {
+			const win = this.doc.defaultView;
+			if (!win) return;
+			const eat = (e) => {
+				if (!e.isTrusted) return;
+				e.preventDefault();
+				e.stopPropagation();
+			};
+			const kinds = [
+				"pointerdown",
+				"pointerup",
+				"mousedown",
+				"mouseup",
+				"click",
+				"dblclick"
+			];
+			for (const t of kinds) win.addEventListener(t, eat, true);
+			win.setTimeout(() => {
+				for (const t of kinds) win.removeEventListener(t, eat, true);
+			}, 400);
+		}
 		keepKeys(on) {
 			const win = this.doc.defaultView;
 			if (!win || on === !!this.keyShield) return;
-			const shield = this.keyShield ?? ((e) => e.stopPropagation());
+			const shield = this.keyShield ?? ((ev) => {
+				const e = ev;
+				const wrap = this.wrap;
+				if (!wrap?.isConnected) return;
+				e.stopPropagation();
+				if (e.type === "keypress" || e.ctrlKey || e.metaKey || e.altKey || e.key === "Escape" || /^F\d+$/.test(e.key)) return;
+				const buttons = [...wrap.querySelectorAll("button:not(:disabled)")];
+				const at = buttons.indexOf(wrap.getRootNode().activeElement);
+				const main = wrap.querySelector(".btn.rose");
+				if (e.key === "Tab") {
+					e.preventDefault();
+					if (e.type === "keydown") buttons[(at + (e.shiftKey ? -1 : 1) + buttons.length) % buttons.length]?.focus();
+				} else if (at < 0) {
+					e.preventDefault();
+					if (e.type === "keydown") main?.focus({ preventScroll: true });
+				} else if (e.key === " " && buttons[at] === main || e.key === "Enter" && e.repeat) e.preventDefault();
+			});
 			for (const t of [
 				"keydown",
 				"keyup",
@@ -1360,6 +1400,9 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			wrap.classList.toggle("steady", showing && steady);
 			this.listenForEscape(showing && state.kind === "card" && !!state.onClose);
 			this.keepKeys(showing && state.kind === "card" && !!state.pictures);
+			const looking = showing && state.kind === "card" && !!state.pictures;
+			if (this.picturesAt && !looking) this.keepSecondClick();
+			this.picturesAt = looking ? Date.now() : 0;
 			if (state.kind === "pill") {
 				const bw = this.badgeMount();
 				if (!bw) return;
@@ -1537,18 +1580,24 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			const content = el("div", "content");
 			let main = null;
 			if (state.pictures && !state.dot) {
+				mod.classList.add("look");
 				const shots = el("div", "shots");
+				let coming = state.pictures.length;
 				for (const p of state.pictures) {
 					const shot = el("div", "shot");
-					const size = `width:min(100%, calc(54vh * ${p.width / p.height}));aspect-ratio:${p.width} / ${p.height}`;
+					const size = `width:min(100%, calc(clamp(150px, 100vh - ${p.caption ? 430 : 345}px, 54vh) * ${p.width / p.height}));aspect-ratio:${p.width} / ${p.height}`;
 					const img = el("img", "pic");
-					img.alt = "The picture that goes to RizzBot";
+					img.alt = "The picture RizzBot will use";
 					img.setAttribute("style", size);
+					img.addEventListener("load", () => {
+						if (--coming > 0 || !main?.isConnected) return;
+						main.disabled = false;
+						if (!wrap.contains(wrap.getRootNode().activeElement)) main.focus({ preventScroll: true });
+					});
 					img.addEventListener("error", () => {
 						const gone = el("div", "pic", "This picture did not load");
 						gone.setAttribute("style", size);
 						img.replaceWith(gone);
-						if (main) main.disabled = true;
 					});
 					img.src = p.src;
 					shot.appendChild(img);
@@ -1773,6 +1822,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				if (link && !state.link?.first) row.appendChild(link);
 				content.appendChild(row);
 				if (state.pictures) main = row.querySelector(".btn.rose");
+				if (main) main.disabled = true;
 			}
 			if (content.childElementCount) mod.appendChild(content);
 			wrap.appendChild(mod);
@@ -1788,7 +1838,6 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				field.select();
 			}
 			if (search) search.focus();
-			main?.focus();
 		}
 	};
 	function failedLine(answer, drafting) {
@@ -6020,15 +6069,21 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		};
 	}
 	var KEEP_LOADED = 600;
+	var KEEP_GROUPS = 60;
 	var MediaOwners = class {
 		byCode = new Map();
 		byHighlight = new Map();
 		loaded = new Map();
+		groups = new Map();
 		note(json) {
 			let learned = false;
 			let budget = 6e4;
 			const walk = (v, depth, group) => {
-				if (!v || typeof v !== "object" || depth > 40 || --budget < 0) return;
+				if (!v || typeof v !== "object") return;
+				if (depth > 40 || --budget < 0) {
+					if (group) this.groups.delete(group);
+					return;
+				}
 				if (Array.isArray(v)) {
 					for (const x of v) walk(x, depth + 1, group);
 					return;
@@ -6036,7 +6091,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				const o = v;
 				const reel = typeof o.id === "string" ? /^highlight:(\d{1,40})$/.exec(o.id)?.[1] : void 0;
 				if (reel) group = `highlight:${reel}`;
-				else if (typeof o.code === "string" && o.image_versions2) group ??= `post:${o.code}`;
+				else if (typeof o.code === "string" && (o.image_versions2 || o.carousel_media)) group ??= `post:${o.code}`;
 				this.keepCover(o, group);
 				const who = ownerOf$1(o.user) ?? ownerOf$1(o.owner);
 				if (who) {
@@ -6058,23 +6113,28 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		}
 		keepCover(o, group) {
 			const cover = pickImage(o.image_versions2?.candidates)?.full;
-			const id = /^\d{1,40}/.exec(String(o.pk ?? o.id ?? ""))?.[0];
+			const id = /^\d{1,40}/.exec(String(typeof o.pk === "string" ? o.pk : o.id ?? o.pk ?? ""))?.[0];
 			if (!cover || !id) return;
-			const video = o.media_type === 2 || Array.isArray(o.video_versions) && o.video_versions.length > 0;
-			this.loaded.delete(id);
-			this.loaded.set(id, {
+			const item = {
 				cover,
-				video,
-				seconds: typeof o.video_duration === "number" ? o.video_duration : null,
-				group
-			});
+				video: o.media_type === 2 || Array.isArray(o.video_versions) && o.video_versions.length > 0,
+				seconds: typeof o.video_duration === "number" ? o.video_duration : null
+			};
+			this.loaded.delete(id);
+			this.loaded.set(id, item);
 			if (this.loaded.size > KEEP_LOADED) this.loaded.delete(this.loaded.keys().next().value);
+			if (!group) return;
+			const all = this.groups.get(group) ?? new Map();
+			all.set(id, item);
+			this.groups.delete(group);
+			this.groups.set(group, all);
+			if (this.groups.size > KEEP_GROUPS) this.groups.delete(this.groups.keys().next().value);
 		}
 		cover(p, seconds) {
 			if (p.kind === "story") return p.item && this.loaded.get(p.item)?.cover || null;
-			const group = p.kind === "highlight" ? `highlight:${p.highlight}` : `post:${p.code}`;
+			const all = this.groups.get(p.kind === "highlight" ? `highlight:${p.highlight}` : `post:${p.code}`);
 			const sameLength = (s) => s === null || !Number.isFinite(seconds) || Math.abs(s - seconds) < .25;
-			const fit = [...this.loaded.values()].filter((l) => l.group === group && l.video && sameLength(l.seconds));
+			const fit = [...all?.values() ?? []].filter((l) => l.video && sameLength(l.seconds));
 			return fit.length === 1 ? fit[0].cover : null;
 		}
 		notePage(doc) {
@@ -9420,7 +9480,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				kind: "pill",
 				label: storyAction(p),
 				title: `Draft replies to her ${noun} in RizzBot`,
-				onClick: () => askStory(p)
+				onClick: askStory
 			};
 			const r = storyRuns.get(who.username);
 			if (!r) return send;
@@ -9440,7 +9500,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				};
 				case "ready": return draftsPill(r.key, r.who, {
 					label: storyAction(p),
-					onClick: () => askStory(p)
+					onClick: askStory
 				}) ?? send;
 				case "needs-profile": return {
 					kind: "pill",
@@ -9455,7 +9515,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 						r.phase = "ready";
 						return draftsPill(r.key, r.who, {
 							label: storyAction(p),
-							onClick: () => askStory(p)
+							onClick: askStory
 						}) ?? send;
 					}
 					return {
@@ -9468,7 +9528,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					kind: "pill",
 					label: "Not sent · try again",
 					title: r.why ?? "RizzBot could not take it",
-					onClick: () => askStory(p)
+					onClick: askStory
 				};
 			}
 		}
@@ -9478,33 +9538,36 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			owners.notePage(win.document);
 			return owners.cover(p, v.duration);
 		}
-		function askStory(p) {
-			const who = storyOwner(p);
-			if (!who) return;
+		function askStory() {
+			const p = storyFromPath(win.location.pathname);
+			const who = p && storyOwner(p);
+			if (!p || !who) return refresh();
 			const el = framePicture(win.document);
 			const video = el?.tagName === "VIDEO" ? el : null;
 			const picture = el ? pictureOf(el, win.document, () => video ? videoCover(p, video) : null) : null;
 			if (!el || !picture) {
-				storyRuns.set(who.username, {
-					phase: "failed",
-					key: `u:${who.username}`,
-					who: {
-						ig_id: who.id,
-						ig_user: who.username
-					},
-					before: null,
-					why: video ? "RizzBot could not get a picture of this video. Add a screenshot of it on her page in RizzBot." : `Nothing to read yet. Let her ${storyNoun(p)} load on screen, then press again.`
+				held = true;
+				panel.show({
+					kind: "card",
+					icon: "warn",
+					keep: true,
+					title: video ? "RizzBot could not get a picture of this video" : "There is no picture on screen yet",
+					text: [video ? "Take a screenshot of it and add it on her page in RizzBot." : `Let her ${storyNoun(p)} load, then press again.`],
+					buttons: [{
+						label: "OK",
+						onClick: release
+					}],
+					onClose: release
 				});
-				refresh();
 				return;
 			}
-			const caption = p.kind === "post" ? capture.whoPosted({ code: p.code })?.post?.caption?.replace(/\s+/g, " ").trim().slice(0, 300) || void 0 : void 0;
+			const caption = p.kind === "post" ? capture.whoPosted({ code: p.code })?.post?.caption?.replace(/\s+/g, " ").trim().slice(0, 300).replace(/[\uD800-\uDBFF]$/, "") || void 0 : void 0;
 			const [width, height] = video ? [video.videoWidth, video.videoHeight] : [el.naturalWidth, el.naturalHeight];
 			held = true;
 			panel.show({
 				kind: "card",
 				keep: true,
-				title: "Send this to RizzBot?",
+				title: "RizzBot will use this picture for your drafts",
 				chip: `@${who.username}`,
 				...video && "url" in picture ? { text: ["The video gave no picture, so this is its cover."] } : {},
 				pictures: [{
@@ -9514,7 +9577,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					...caption ? { caption } : {}
 				}],
 				buttons: [{
-					label: "Send to RizzBot",
+					label: "Write drafts",
 					primary: true,
 					onClick: () => {
 						release();
