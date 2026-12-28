@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.31.0
+// @version      1.32.0
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -501,6 +501,45 @@
 		presses: ["send.ts", "profile.ts"],
 		testUrls: ["https://tinder.com/app/messages/5f00000000000000000000a15f00000000000000000000b2"]
 	};
+	var handTiming = {
+		gapMs: 15e3,
+		restMs: 3e5,
+		restGapMs: 6e4
+	};
+	var Hand = class {
+		win;
+		onBack = () => {};
+		last = Date.now();
+		constructor(win) {
+			this.win = win;
+			const touched = () => {
+				const rested = this.rests();
+				this.last = Date.now();
+				if (rested) this.onBack();
+			};
+			for (const name of [
+				"pointermove",
+				"pointerdown",
+				"keydown"
+			]) win.addEventListener(name, touched, {
+				capture: true,
+				passive: true
+			});
+			win.addEventListener("focus", touched);
+			win.document.addEventListener("visibilitychange", () => {
+				if (win.document.visibilityState === "hidden") return;
+				this.last = Date.now();
+				this.onBack();
+			});
+		}
+		rests() {
+			return Date.now() - this.last >= handTiming.restMs;
+		}
+		gap() {
+			if (this.win.document.visibilityState === "hidden") return Infinity;
+			return this.rests() ? handTiming.restGapMs : handTiming.gapMs;
+		}
+	};
 	var CHESS_ICON = {
 		1: "data:image/png;base64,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",
 		2: "data:image/png;base64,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",
@@ -883,6 +922,9 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 .drop.menu .dfoot { padding: 6px 8px; gap: 14px; font-size: 13px; }
 .drop.menu .dfoot a, .drop.menu .dfoot button { font-size: 13px; color: #c7c7cf; }
 `;
+	var PICK_GAP_PX = 2;
+	var PICK_PX = 56;
+	var PICKS_AHEAD = 12;
 	var SVG = {
 		check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`,
 		ok: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`,
@@ -1735,6 +1777,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 					});
 				};
 				let watch = null;
+				let fill = () => {};
 				const label = () => {
 					const row = pk.rows.find((r) => r.key === picked);
 					go.replaceChildren();
@@ -1757,43 +1800,62 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 					const q = search.value.trim().toLowerCase();
 					const shown = pk.rows.filter((r) => !q || r.name.toLowerCase().includes(q));
 					list.replaceChildren();
+					list.scrollTop = 0;
 					if (!shown.length) list.appendChild(el("div", "nobody", pk.empty));
 					const likely = shown.filter((r) => r.hit);
-					const groups = likely.length ? [[pk.headings[0], likely], [pk.headings[1], shown.filter((r) => !r.hit)]] : [[null, shown]];
+					const others = shown.filter((r) => !r.hit);
+					const items = likely.length ? [
+						pk.headings[0],
+						...likely,
+						...others.length ? [pk.headings[1], ...others] : []
+					] : shown;
 					let unseen = 0;
-					for (const [heading, rows] of groups) {
-						if (heading && rows.length) list.appendChild(el("div", "grp", heading));
-						for (const r of rows) {
-							const b = el("button", "pick");
-							b.type = "button";
-							b.setAttribute("aria-pressed", String(r.key === picked));
-							const f = face(r.picture, "face", (r.name.trim()[0] ?? "?").toUpperCase());
-							b.appendChild(f);
-							if (!r.picture && pk.picture) {
-								f.dataset.pic = r.key;
-								if (watch) watch.observe(f);
-								else if (unseen++ < 12) loadInto(r.key, f);
-							}
-							const t = el("div", "t");
-							const n = el("div", "n");
-							n.appendChild(el("b", void 0, r.name));
-							if (r.badge) n.appendChild(el("span", "app", r.badge));
-							t.appendChild(n);
-							if (r.sub) t.appendChild(el("small", void 0, r.sub));
-							b.appendChild(t);
-							const end = el("div", "end");
-							if (r.hit) end.appendChild(el("span", "hit", r.hit));
-							if (r.when) end.appendChild(el("span", "when", r.when));
-							b.appendChild(end);
-							b.addEventListener("click", () => {
-								picked = r.key;
-								for (const o of Array.from(list.querySelectorAll(".pick"))) o.setAttribute("aria-pressed", String(o === b));
-								label();
-							});
-							list.appendChild(b);
+					const rowOf = (r) => {
+						const b = el("button", "pick");
+						b.type = "button";
+						b.setAttribute("aria-pressed", String(r.key === picked));
+						const f = face(r.picture, "face", (r.name.trim()[0] ?? "?").toUpperCase());
+						b.appendChild(f);
+						if (!r.picture && pk.picture) {
+							f.dataset.pic = r.key;
+							if (watch) watch.observe(f);
+							else if (unseen++ < 12) loadInto(r.key, f);
 						}
-					}
+						const t = el("div", "t");
+						const n = el("div", "n");
+						n.appendChild(el("b", void 0, r.name));
+						if (r.badge) n.appendChild(el("span", "app", r.badge));
+						t.appendChild(n);
+						if (r.sub) t.appendChild(el("small", void 0, r.sub));
+						b.appendChild(t);
+						const end = el("div", "end");
+						if (r.hit) end.appendChild(el("span", "hit", r.hit));
+						if (r.when) end.appendChild(el("span", "when", r.when));
+						b.appendChild(end);
+						b.addEventListener("click", () => {
+							picked = r.key;
+							for (const o of Array.from(list.querySelectorAll(".pick"))) o.setAttribute("aria-pressed", String(o === b));
+							label();
+						});
+						return b;
+					};
+					const rest = el("div");
+					if (items.length) list.appendChild(rest);
+					let drawn = 0;
+					fill = () => {
+						if (drawn === items.length) return;
+						const upTo = Math.min(items.length, Math.ceil((list.scrollTop + list.clientHeight) / PICK_PX) + PICKS_AHEAD);
+						if (drawn >= upTo) return;
+						for (; drawn < upTo; drawn++) {
+							const it = items[drawn];
+							rest.before(typeof it === "string" ? el("div", "grp", it) : rowOf(it));
+						}
+						if (drawn === items.length) rest.remove();
+						else rest.style.height = `${(items.length - drawn) * PICK_PX - PICK_GAP_PX}px`;
+					};
+					fill();
 				};
+				list.addEventListener("scroll", () => fill(), { passive: true });
 				search.addEventListener("input", () => {
 					picked = null;
 					label();
@@ -2085,7 +2147,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 	var DraftsWatch = class {
 		api;
 		onChange;
-		minGapMs;
+		gap;
 		win;
 		answers = new Map();
 		inFlight = new Set();
@@ -2098,10 +2160,10 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		times = new WeakMap();
 		moments = 0;
 		forgotten = new Map();
-		constructor(api, onChange, minGapMs = 15e3, win = globalThis) {
+		constructor(api, onChange, gap = () => handTiming.gapMs, win = globalThis) {
 			this.api = api;
 			this.onChange = onChange;
-			this.minGapMs = minGapMs;
+			this.gap = gap;
 			this.win = win;
 		}
 		get(key) {
@@ -2203,7 +2265,8 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				return;
 			}
 			const had = this.answers.get(key);
-			if (!force && Date.now() - (this.tried.get(key) ?? 0) < this.minGapMs) return;
+			const age = Date.now() - (this.tried.get(key) ?? 0);
+			if (!force && age >= 0 && age < this.gap()) return;
 			this.tried.set(key, Date.now());
 			const asked = this.moment();
 			this.inFlight.add(key);
@@ -2581,9 +2644,8 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 	}
 	var lastShown = new WeakMap();
 	function lastDrawnId(log) {
-		const all = log ? log.querySelectorAll(SEL.message) : [];
-		for (let i = all.length - 1; i >= 0; i--) if (all[i].localName === SEL.message) return all[i].getAttribute("msg-id");
-		return null;
+		const all = drawnMessages(log);
+		return all[all.length - 1]?.raw ?? null;
 	}
 	function sendButton$1(win, parts) {
 		return Array.from(parts.compose.querySelectorAll(SEL.send)).filter((b) => {
@@ -2672,20 +2734,81 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			quote
 		};
 	}
+	var kept = new WeakMap();
+	var READ_ATTRIBUTES = [
+		"msg-id",
+		"is-outgoing",
+		"aria-label",
+		"alt",
+		"class",
+		"data-e2e-replied-to-message-content"
+	];
+	function changed(k, records) {
+		if (records.length) k.list = null;
+		for (const r of records) {
+			const w = (r.target.nodeType === 1 ? r.target : r.target.parentElement)?.closest(SEL.message);
+			if (w) k.read.delete(w);
+			else for (const n of Array.from(r.addedNodes)) {
+				if (n.nodeType !== 1) continue;
+				k.read.delete(n);
+				for (const inside of Array.from(n.querySelectorAll(SEL.message))) k.read.delete(inside);
+			}
+		}
+	}
 	function drawnMessages(log) {
-		if (!log) return [];
-		return Array.from(log.querySelectorAll(SEL.message)).filter((w) => w.localName === SEL.message).map(readMessage);
+		const win = log?.ownerDocument.defaultView;
+		if (!log || !win) return [];
+		let k = kept.get(log);
+		if (!k) {
+			const made = {
+				watch: new win.MutationObserver((records) => changed(made, records)),
+				list: null,
+				read: new WeakMap()
+			};
+			made.watch.observe(log, {
+				childList: true,
+				subtree: true,
+				characterData: true,
+				attributes: true,
+				attributeFilter: READ_ATTRIBUTES
+			});
+			kept.set(log, k = made);
+		} else changed(k, k.watch.takeRecords());
+		if (!k.list) {
+			const { read } = k;
+			k.list = Array.from(log.querySelectorAll(SEL.message)).filter((w) => w.localName === SEL.message).map((w) => {
+				let m = read.get(w);
+				if (!m) read.set(w, m = readMessage(w));
+				return m;
+			});
+		}
+		return k.list;
 	}
 	var plain$2 = (s) => s.normalize("NFC").replace(/\s+/g, " ").trim();
 	var cut$2 = (s) => plain$2(s).replace(/(…|\.\.\.)$/, "").trim();
+	var flat = new WeakMap();
+	var plainOf = (m) => {
+		let t = flat.get(m);
+		if (t === void 0) flat.set(m, t = plain$2(m.text));
+		return t;
+	};
 	function repliedTo(msgs, i, title) {
 		const q = msgs[i]?.quote;
 		if (!q || !q.text) return null;
 		const whose = q.title === "You" ? "him" : title && plain$2(q.title) === plain$2(title) ? "her" : null;
 		if (!whose) return null;
 		const words = cut$2(q.text);
-		const hits = msgs.slice(0, i).filter((m) => m.from === whose && m.id && (plain$2(m.text) === plain$2(q.text) || words.length >= 8 && plain$2(m.text).startsWith(words)));
-		return hits.length === 1 ? hits[0].id : null;
+		const whole = plain$2(q.text);
+		let hit = null;
+		for (let k = 0; k < i; k++) {
+			const m = msgs[k];
+			if (m.from !== whose || !m.id) continue;
+			const own = plainOf(m);
+			if (own !== whole && !(words.length >= 8 && own.startsWith(words))) continue;
+			if (hit !== null) return null;
+			hit = m.id;
+		}
+		return hit;
 	}
 	function isGroup(msgs) {
 		return new Set(msgs.filter((m) => m.from === "her" && m.sender).map((m) => m.sender)).size > 1;
@@ -3120,6 +3243,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			full: found.map((m) => m.text).join(" / ")
 		};
 	}
+	var hasQuotes = (text) => !!text && /["\u201c]/.test(text);
 	function quotes(text, msgs, out) {
 		let at = 0;
 		const plain = (to) => {
@@ -3289,6 +3413,10 @@ svg { width: 16px; height: 16px; flex: none; display: block; }
 .card { width: fit-content; min-width: min(100%, 330px); max-width: 60%; background: #0e0e11; border: 1px solid #222228; border-radius: 16px; padding: 6px; box-shadow: 0 10px 30px rgb(0 0 0 / .45); display: flex; flex-direction: column; }
 @container (max-width: 640px) { .card { max-width: 100%; } }
 .bar, .talk, .err { width: 0; min-width: 100%; }
+/* The browser finds what is under the pointer from the top layer down, and a part of the card with no layer of its own
+   is asked last, after every message of the chat: 1,460 of them, for every press and hover on it (2026-12-28). So each
+   part has one, as a draft's row does (.rowd). The card itself has none: its shadow lies under the messages. */
+.bar, .talk, .err, .hold, .foot, .meterfoot, .lone, .working { position: relative; }
 .rowd { display: flex; align-items: center; gap: 8px; padding: 8px 4px; position: relative; }
 .rowd + .rowd, .hold + .rowd { border-top: 1px solid rgb(255 255 255 / .07); }
 .rowd.dim { opacity: .4; }
@@ -3754,7 +3882,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		draw() {
 			const parts = this.page.spot();
 			const stick = this.page.atFoot(parts?.scroller ?? null);
-			const msgs = parts && (this.view.card.kind === "drafts" || this.view.card.kind === "said") ? this.page.messages() : [];
+			const msgs = parts && hasQuotes(this.wordsShown()) ? this.page.messages() : [];
 			const key = signatureOf([
 				this.view.card,
 				this.cardError,
@@ -3784,6 +3912,13 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			this.place();
 			this.settle();
 			if ((rebuilt || boxMoved) && stick && parts?.scroller) this.toFoot(parts.scroller);
+		}
+		wordsShown() {
+			const v = this.view.card;
+			if (v.kind === "said") return v.said.words;
+			if (v.kind !== "drafts") return null;
+			const own = v.drafts.ask && !v.said || this.openSet === v.drafts.id ? v.drafts.words : null;
+			return v.said ? `${v.said.words}\n${own ?? ""}` : own;
 		}
 		touching = false;
 		toFoot(scroller) {
@@ -4162,10 +4297,21 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		}
 		relinkFor = null;
 		reimportItem = null;
+		grownFor = {
+			text: "",
+			width: 0
+		};
 		grow() {
 			const ta = this.field;
 			if (!ta) return false;
+			const most = `144px`;
 			const was = ta.style.height;
+			const { text, width } = this.grownFor;
+			this.grownFor = {
+				text: ta.value,
+				width: ta.clientWidth
+			};
+			if (text && width && width === ta.clientWidth && ta.value.startsWith(text) && (was === most || ta.scrollHeight <= ta.clientHeight)) return false;
 			ta.style.height = "auto";
 			ta.style.height = ta.value ? `${Math.min(ta.scrollHeight, 144)}px` : `34px`;
 			return ta.style.height !== was;
@@ -4380,7 +4526,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			});
 			this.win.setInterval(() => {
 				this.place();
-				if (this.boxHost.isConnected && typeof this.page.boxRoom === "function" || this.cardHost.isConnected && typeof this.page.cardRoom === "function") this.dress();
+				const measured = this.cardHost.isConnected ? [this.page.cardRoom, this.page.bubbleFont] : [];
+				if (this.boxHost.isConnected) measured.push(this.page.boxRoom);
+				if (measured.some((m) => typeof m === "function")) this.dress();
 			}, inchatTiming.clockMs);
 			const Sizes = this.win.ResizeObserver;
 			if (Sizes) new Sizes(() => this.settle()).observe(this.cardHost);
@@ -5091,7 +5239,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		hearPresses(win);
 		const panel = new Panel(doc);
 		let held = false;
-		const drafts = new DraftsWatch(() => createApi(host), () => ui?.draw());
+		const hand = new Hand(win);
+		const drafts = new DraftsWatch(() => createApi(host), () => ui?.draw(), () => hand.gap());
 		const quiet = new QuietLook(win);
 		let ui = null;
 		const links = new Map();
@@ -7054,6 +7203,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		addLive(th, id, node) {
 			const fresh = !th.nodes.has(id);
 			th.nodes.set(id, node);
+			th.rev++;
 			if (!fresh) return;
 			let low = 0;
 			for (const a of th.ages.values()) if (a < low) low = a;
@@ -7082,6 +7232,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			for (const th of this.threads) for (const [id, n] of th.nodes) {
 				if (voiceIdOf(n) !== media) continue;
 				if (words) th.heard.set(id, words);
+				th.rev++;
 				this.version++;
 				return {
 					th,
@@ -7179,7 +7330,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					pages: 0,
 					gap: false,
 					ages: new Map(),
-					heard: new Map()
+					heard: new Map(),
+					rev: 0
 				};
 				this.threads.push(th);
 			}
@@ -7196,6 +7348,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			} : null;
 			const viewer = isObj(t.viewer) ? idStr(t.viewer.interop_messaging_user_fbid) : null;
 			if (viewer) th.viewerFbid = viewer;
+			th.rev++;
 			const conn = isObj(t.slide_messages) ? t.slide_messages : {};
 			const incoming = edgeIds(conn);
 			if (th.nodes.size && incoming.length && !incoming.some((m) => th.nodes.has(m))) th.gap = true;
@@ -7238,6 +7391,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				if (a > high) high = a;
 			}
 			fresh.forEach((id, k) => th.ages.set(id, side === "newer" ? low - fresh.length + k : high + 1 + k));
+			th.rev++;
 		}
 	};
 	function edgeIds(conn) {
@@ -7246,24 +7400,48 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			return id ? [id] : [];
 		});
 	}
+	var readOnce = new WeakMap();
+	var listOf = new WeakMap();
 	function messagesOf(th) {
+		const had = listOf.get(th);
+		if (had && had.rev === th.rev && had.heard === th.heard.size) return had.list;
+		const her = th.her?.id ?? null;
+		const whose = `${th.viewerFbid}|${her}`;
 		const out = [];
 		let i = 0;
 		for (const [id, n] of th.nodes) {
-			const m = slideMessageOf(n, th.viewerFbid, th.her?.id ?? null);
-			if (!m) continue;
-			const words = m.media?.kind === "voice note" ? th.heard.get(id) : void 0;
-			if (words) m.media = {
-				kind: "voice note",
-				detail: cut$1(words, TEXT_MAX)
-			};
+			let r = readOnce.get(n);
+			if (r?.whose !== whose) {
+				const m = slideMessageOf(n, th.viewerFbid, her);
+				readOnce.set(n, r = {
+					whose,
+					m,
+					at: m ? Date.parse(m.at) : 0
+				});
+			}
+			if (!r.m) continue;
+			const words = r.m.media?.kind === "voice note" ? th.heard.get(id) : void 0;
+			const m = words ? {
+				...r.m,
+				media: {
+					kind: "voice note",
+					detail: cut$1(words, TEXT_MAX)
+				}
+			} : r.m;
 			out.push({
 				m,
+				at: r.at,
 				age: th.ages.get(id) ?? 0,
 				i: i++
 			});
 		}
-		return out.sort((a, b) => Date.parse(a.m.at) - Date.parse(b.m.at) || b.age - a.age || a.i - b.i).map((x) => x.m);
+		const list = out.sort((a, b) => a.at - b.at || b.age - a.age || a.i - b.i).map((x) => x.m);
+		listOf.set(th, {
+			rev: th.rev,
+			heard: th.heard.size,
+			list
+		});
+		return list;
 	}
 	function threadFromPath(pathname) {
 		return /^\/direct\/t\/(\d{1,40})\/?/.exec(pathname)?.[1] ?? null;
@@ -7335,7 +7513,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			[CHAT_MARK]: 1,
 			version: 2,
 			her,
-			messages,
+			messages: [...messages],
 			truncated: !complete,
 			capped,
 			reached
@@ -8070,8 +8248,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					const newest = all[all.length - 1];
 					const was = seenLast.get(open);
 					seenLast.set(open, newest ? writtenAt(newest) : null);
-					if (was !== void 0) {
-						for (const m of all) if (m.from === "him" && (was === null || writtenAt(m) > was) && !out.includes(m.id) && !behind.get(open)?.ids.includes(m.id)) out.push(m.id);
+					if (was !== void 0) for (let i = all.length - 1; i >= 0 && (was === null || writtenAt(all[i]) > was); i--) {
+						const m = all[i];
+						if (m.from === "him" && !out.includes(m.id) && !behind.get(open)?.ids.includes(m.id)) out.push(m.id);
 					}
 				}
 				const has = saved.get(open);
@@ -8735,7 +8914,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			return { kind: "fixed" };
 		});
 		let held = false;
-		const drafts = new DraftsWatch(() => createApi(host), () => refresh());
+		const hand = new Hand(win);
+		const drafts = new DraftsWatch(() => createApi(host), () => refresh(), () => hand.gap());
 		const quiet = new QuietLook(win);
 		const dropdown = new DraftsDrop({
 			doc: win.document,
@@ -10473,6 +10653,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			}
 			refresh();
 			win.setInterval(watchChat, timing$1.watchMs);
+			hand.onBack = () => refresh();
 			onUrlChange$1(win, () => {
 				profileSince = Date.now();
 				menuOpen = null;
@@ -11839,7 +12020,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 	function toSend(s) {
 		return s.ids.filter((id) => {
 			if (s.version(id) !== s.sent.get(id)) return true;
-			if (s.recheck && needsRecheck(s.badges.get(id))) return true;
+			if (needsRecheck(s.badges.get(id)) && s.recheck(id)) return true;
 			return !!s.again?.(id);
 		});
 	}
@@ -11972,7 +12153,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		const id = matchFromPath(pathname);
 		if (!id) return null;
 		let field = null;
-		for (const t of Array.from(doc.querySelectorAll("form textarea"))) if (t.closest("form")?.querySelector("button[type=\"submit\"]")) {
+		for (const t of Array.from(doc.getElementsByTagName("textarea"))) if (t.closest("form")?.querySelector("button[type=\"submit\"]")) {
 			field = t;
 			break;
 		}
@@ -12029,15 +12210,22 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		};
 	}
 	var ROW = /^\/app\/messages\/([0-9a-f]{48})\/?$/;
+	var LED = new WeakMap();
 	function matchOfLink(a, base) {
 		const href = a.getAttribute("href");
 		if (!href) return null;
+		const had = LED.get(a);
+		if (had && had.href === href && had.base === base) return had.id;
+		let id = null;
 		try {
-			const m = ROW.exec(new URL(href, base).pathname);
-			return m ? m[1] : null;
-		} catch {
-			return null;
-		}
+			id = ROW.exec(new URL(href, base).pathname)?.[1] ?? null;
+		} catch {}
+		LED.set(a, {
+			href,
+			base,
+			id
+		});
+		return id;
 	}
 	var ROW_STYLE = "position:absolute;top:2px;right:10px;z-index:5;pointer-events:auto";
 	var TILE_STYLE = "position:absolute;top:6px;right:6px;z-index:5;pointer-events:auto";
@@ -12067,6 +12255,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 	function avatarOf(row, view) {
 		const had = AVATAR.get(row);
 		if (had && had.isConnected && row.contains(had)) return had;
+		if (!row.getClientRects().length) return null;
 		let best = null;
 		let bestW = 0;
 		for (const el of Array.from(row.querySelectorAll("*"))) {
@@ -12079,7 +12268,17 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		if (best) AVATAR.set(row, best);
 		return best;
 	}
-	var ROW_LINKS = "a.messageListItem, .messageListItem a[href]";
+	var ROW_CLASS = "messageListItem";
+	var TILE_CLASS = "matchListItem";
+	var ofClass = (doc, name) => Array.from(doc.getElementsByClassName(name));
+	function rowLinks(doc) {
+		const out = new Set();
+		for (const el of ofClass(doc, ROW_CLASS)) {
+			if (el.localName === "a") out.add(el);
+			for (const a of Array.from(el.getElementsByTagName("a"))) if (a.hasAttribute("href")) out.add(a);
+		}
+		return [...out];
+	}
 	function tilePicture(a, link) {
 		const first = a.firstElementChild;
 		const p = first?.getBoundingClientRect();
@@ -12103,7 +12302,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		const out = [];
 		const base = doc.location?.href ?? "https://tinder.com/";
 		const view = doc.defaultView;
-		for (const a of Array.from(doc.querySelectorAll(ROW_LINKS))) {
+		for (const a of rowLinks(doc)) {
 			const id = matchOfLink(a, base);
 			if (!id || !view) continue;
 			positioned(a, view);
@@ -12136,7 +12335,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				}
 			});
 		}
-		for (const a of Array.from(doc.querySelectorAll("a.matchListItem"))) {
+		for (const a of ofClass(doc, TILE_CLASS).filter((el) => el.localName === "a")) {
 			const id = matchOfLink(a, base);
 			if (!id || !view) continue;
 			const link = a.getBoundingClientRect();
@@ -12195,12 +12394,14 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			let best = null;
 			let bestScore = 0;
 			let bestLen = 1e9;
+			const logs = Array.from(doc.querySelectorAll("[role=\"log\"]"));
 			for (const el of Array.from(doc.querySelectorAll("div,section,aside,main,article"))) {
+				if (logs.some((log) => log.contains(el) || el.contains(log))) continue;
 				const t = el.innerText ?? el.textContent ?? "";
 				if (t.length < 20 || t.length > 8e3) continue;
 				let score = 0;
 				for (const m of markers) if (t.includes(m)) score++;
-				if (score >= 2 && (score > bestScore || score === bestScore && t.length <= bestLen) && !el.closest("[role=\"log\"]") && !el.querySelector("[role=\"log\"]")) {
+				if (score >= 2 && (score > bestScore || score === bestScore && t.length <= bestLen)) {
 					bestScore = score;
 					bestLen = t.length;
 					best = el;
@@ -12518,6 +12719,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		minGapMs: 5e3,
 		retryMs: 3e4,
 		recheckMs: 3e4,
+		recheckMaxMs: 6e5,
 		importRecheckMs: 2e4,
 		uploadMs: 500,
 		importDeadlineMs: 3e5
@@ -12555,7 +12757,8 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		let openedAt = Date.now();
 		let followed = null;
 		const historyAt = new Map();
-		const drafts = new DraftsWatch(() => createApi(host), () => refresh());
+		const hand = new Hand(win);
+		const drafts = new DraftsWatch(() => createApi(host), () => refresh(), () => hand.gap());
 		const quiet = new QuietLook(win);
 		let runs = new Map();
 		let runsNow = null;
@@ -12612,8 +12815,15 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		}, chatPage(doc, win));
 		let syncing = false;
 		let syncTimer = null;
+		const clock = () => win.performance.now();
 		let lastSync = 0;
+		let syncDue = 0;
 		let recheck = false;
+		const askAgain = new Map();
+		const lookAgain = (looks) => ({
+			at: clock() + Math.min(timing.recheckMs * 2 ** looks, timing.recheckMaxMs),
+			looks: looks + 1
+		});
 		let again = false;
 		installHooks(win, (path, query, json, body) => {
 			const before = capture.version;
@@ -12623,14 +12833,14 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				refresh();
 			}
 		});
-		let syncDue = 0;
 		function scheduleSync(delay) {
-			const wait = delay ?? (lastSync ? Math.max(0, lastSync + timing.minGapMs - Date.now()) : timing.firstSyncMs);
+			const wait = delay ?? (lastSync ? Math.max(0, lastSync + timing.minGapMs - clock()) : timing.firstSyncMs);
+			const due = clock() + wait;
 			if (syncTimer !== null) {
-				if (Date.now() + wait >= syncDue) return;
+				if (due >= syncDue) return;
 				win.clearTimeout(syncTimer);
 			}
-			syncDue = Date.now() + wait;
+			syncDue = due;
 			syncTimer = win.setTimeout(() => {
 				syncTimer = null;
 				sync();
@@ -12658,7 +12868,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				version: (id) => capture.matchVersion(id),
 				sent,
 				badges,
-				recheck,
+				recheck: (id) => recheck || (askAgain.get(id)?.at ?? Infinity) <= clock(),
 				...again ? { again: (id) => asksForReply(ringOf(id, now)) } : {}
 			});
 			recheck = false;
@@ -12666,18 +12876,20 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			for (const id of importing.keys()) if (!ids.includes(id)) ids.push(id);
 			const batch = ids.flatMap((id) => {
 				const ev = capture.evidence(id);
+				const version = capture.matchVersion(id);
+				const next = askAgain.get(id);
+				if (next && ev) askAgain.set(id, lookAgain(version === sent.get(id) ? next.looks : 0));
+				else if (next) askAgain.delete(id);
 				return ev ? [{
 					id,
-					version: capture.matchVersion(id),
+					version,
 					ev
 				}] : [];
 			});
-			if (!batch.length) {
-				if (importing.size) scheduleSync(timing.importRecheckMs);
-				return;
-			}
+			if (!batch.length) return scheduleWaits();
 			syncing = true;
-			const asked = lastSync = Date.now();
+			const asked = Date.now();
+			lastSync = clock();
 			for (const b of batch) if (b.version !== sent.get(b.id)) inFlight.add(b.id);
 			drawRings();
 			let failed = false;
@@ -12688,6 +12900,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 						matches: chunk.map((b) => b.ev),
 						version: 2
 					}, 6e4);
+					let gotOn = false;
 					for (const b of chunk) {
 						sent.set(b.id, b.version);
 						const imp = importing.get(b.id);
@@ -12704,6 +12917,10 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 						const was = badges.get(b.id);
 						badges.set(b.id, badge);
 						badgeAt.set(b.id, Date.now());
+						if (!needsRecheck(badge)) {
+							askAgain.delete(b.id);
+							gotOn ||= inFlight.has(b.id) || needsRecheck(was);
+						} else if (!askAgain.has(b.id)) askAgain.set(b.id, lookAgain(0));
 						if (badge.added) drafts.runOver(b.id, { tinder_match: b.id }, badge.lastFrom === "her" ? "her" : "other");
 						else if (was && was.kind !== badge.kind) drafts.refresh(b.id, { tinder_match: b.id }, true);
 						quietAfter(b.id, badge);
@@ -12717,6 +12934,9 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 							importing.delete(b.id);
 							uploadedEnded(b.id, isIn(b.id));
 						}
+					}
+					if (gotOn) {
+						for (const b of chunk) if (askAgain.has(b.id)) askAgain.set(b.id, lookAgain(0));
 					}
 				} catch (e) {
 					if (e instanceof ApiError && e.status === 413 && chunk.length > 1) {
@@ -12739,11 +12959,12 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				refresh();
 			}
 			if (failed) return scheduleSync(timing.retryMs);
-			if (again || capture.matchIds().some((id) => capture.matchVersion(id) !== sent.get(id) && capture.evidence(id))) return scheduleSync();
-			if (importing.size || [...badges.values()].some(needsRecheck)) {
-				recheck = true;
-				scheduleSync(importing.size ? timing.importRecheckMs : timing.recheckMs);
-			}
+			if (again || recheck || capture.matchIds().some((id) => capture.matchVersion(id) !== sent.get(id) && capture.evidence(id))) return scheduleSync();
+			scheduleWaits();
+		}
+		function scheduleWaits() {
+			const next = Math.min(importing.size ? clock() + timing.importRecheckMs : Infinity, ...[...askAgain.values()].map((a) => a.at));
+			if (next < Infinity) scheduleSync(Math.max(timing.minGapMs, next - clock()));
 		}
 		function quietAfter(id, badge) {
 			if (badge.lastFrom !== "her" || badge.ready || !badge.slug) return quiet.cancel(id);
@@ -12830,7 +13051,9 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		function cameBack() {
 			if (again || !createApi(host).connected()) return;
 			const now = Date.now();
-			if (![...badges.keys()].some((id) => asksForReply(ringOf(id, now)))) return;
+			if (!askAgain.size && ![...badges.keys()].some((id) => asksForReply(ringOf(id, now)))) return;
+			for (const a of askAgain.values()) a.looks = 0;
+			recheck ||= askAgain.size > 0;
 			again = true;
 			scheduleSync();
 		}
@@ -12884,7 +13107,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			runsTimer = win.setTimeout(() => {
 				runsTimer = null;
 				readRunsNow();
-			}, delay ?? (working() ? runsTiming.fastMs : runsTiming.idleMs));
+			}, delay ?? (working() ? runsTiming.fastMs : hand.rests() ? handTiming.restGapMs : runsTiming.idleMs));
 		}
 		function readRunsNow() {
 			if (runsFlight) return runsFlight;
@@ -12944,6 +13167,10 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 						sent.delete(id);
 					} else importing.delete(id);
 				}
+			}
+			if (look === "import" || needsRecheck(badges.get(id))) {
+				const waits = askAgain.get(id);
+				if (waits) waits.looks = 0;
 				recheck = true;
 				scheduleSync(0);
 			}
@@ -13611,10 +13838,9 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			refresh();
 			onUrlChange(win, chatChanged, URL_POLL_MS);
 			scheduleRuns(runsTiming.firstMs);
+			hand.onBack = () => scheduleRuns(0);
 			doc.addEventListener("visibilitychange", () => {
-				if (doc.visibilityState === "hidden") return;
-				scheduleRuns(0);
-				cameBack();
+				if (doc.visibilityState !== "hidden") cameBack();
 			});
 			win.addEventListener("focus", () => {
 				if (askingToConnect && createApi(host).connected()) {
