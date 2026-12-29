@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.32.0
+// @version      1.33.0
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -3385,7 +3385,9 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 :host([data-part="box"]) { position: relative; z-index: 1; }
 * { box-sizing: border-box; }
 .wrap { container-type: inline-size; font: 14px/1.5 "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: hsl(220 14% 93%); -webkit-font-smoothing: antialiased; text-align: left;
-  --round: Regola, "Gotham Rounded", ui-rounded, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --green: linear-gradient(135deg, hsl(152 65% 34%), hsl(160 70% 28%)); }
+  --round: Regola, "Gotham Rounded", ui-rounded, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --green: linear-gradient(135deg, hsl(152 65% 34%), hsl(160 70% 28%));
+  /* the site's own text colour (paint()), for what stands on its page and not on a ground of RizzBot's: dark on a light page */
+  --ink: #fff; }
 button { font: inherit; color: inherit; cursor: pointer; }
 button:focus-visible, textarea:focus-visible, [role="button"]:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 svg { width: 16px; height: 16px; flex: none; display: block; }
@@ -3409,8 +3411,10 @@ svg { width: 16px; height: 16px; flex: none; display: block; }
 .block { padding: var(--card-room, 10px 0 12px); display: flex; justify-content: flex-end; }
 /* a chat with no message yet has no message list: the card sits just above the box instead */
 .wrap[data-foot="1"] .block { padding: 6px 16px 12px; }
-/* at least 330px: how long the last answer took, the step of a new run and its Stop fit on one row, so a run starting never makes the card taller */
-.card { width: fit-content; min-width: min(100%, 330px); max-width: 60%; background: #0e0e11; border: 1px solid #222228; border-radius: 16px; padding: 6px; box-shadow: 0 10px 30px rgb(0 0 0 / .45); display: flex; flex-direction: column; }
+/* at least 330px: how long the last answer took, the step of a new run and its Stop fit on one row, so a run starting never makes the card taller.
+   Its shadow is as light as before the glass: the chat ends right under the card (6px on Instagram) and cuts
+   it there, and on a light page the landing's deep one ended in a hard grey line over the box */
+.card { width: fit-content; min-width: min(100%, 330px); max-width: 60%; background: linear-gradient(#292b31, #1a1b1f) border-box; border: 1px solid rgb(255 255 255 / .11); border-radius: 20px; padding: 6px; box-shadow: 0 10px 30px rgb(0 0 0 / .45), inset 0 1px 0 rgb(255 255 255 / .09); display: flex; flex-direction: column; }
 @container (max-width: 640px) { .card { max-width: 100%; } }
 .bar, .talk, .err { width: 0; min-width: 100%; }
 /* The browser finds what is under the pointer from the top layer down, and a part of the card with no layer of its own
@@ -3424,7 +3428,7 @@ svg { width: 16px; height: 16px; flex: none; display: block; }
 .ctl { display: flex; align-items: center; align-self: flex-start; flex: none; min-height: 36px; }
 .plane { width: 32px; height: 30px; border-radius: 8px; border: 0; background: hsl(350 89% 60%); color: #fff; display: grid; place-items: center; transition: background .15s; padding: 0; }
 .plane:hover { background: hsl(350 89% 55%); }
-.plane[disabled] { background: #26262c; color: #8b8b94; cursor: default; }
+.plane[disabled] { background: rgb(255 255 255 / .08); color: #8b8b94; cursor: default; }
 .seat { width: 28px; height: 32px; display: grid; place-items: center; border-radius: 8px; border: 0; background: none; color: hsl(240 6% 66% / .5); padding: 0; flex: none; cursor: default; }
 button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05); color: hsl(220 14% 93%); }
 .seat img { width: 20px; height: 20px; display: block; }
@@ -3451,7 +3455,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 
 /* RizzBot's words, at the bottom of the card: folded behind her page's quiet "Worked for 14s" row, shown on a press */
 .bar { border-top: 1px solid rgb(255 255 255 / .07); padding: 6px 4px 2px; display: flex; flex-direction: column; gap: 4px; }
-.bar .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 20px; }
+/* (in a very narrow chat a run's words and its Stop go under "Worked for 14s": beside it they stuck out of the card) */
+.bar .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; min-height: 20px; }
+.bar .side { margin-left: auto; }
 .bar .lab { display: flex; width: fit-content; align-items: center; gap: 4px; border: 0; background: none; border-radius: 4px; padding: 2px 4px; font-size: 11.5px; color: hsl(240 6% 66% / .55); transition: color .15s; }
 .bar .lab:hover { color: hsl(240 6% 66%); }
 .bar .lab svg { width: 12px; height: 12px; transition: transform .15s; }
@@ -3472,7 +3478,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 /* an answer with no drafts over it: the card is the answer alone, a little wider than the drafts' least */
 .card.said { min-width: min(100%, 420px); }
 .card.said > .talk { border-top: 0; padding-top: 6px; }
-.talk .mine { align-self: flex-end; max-width: 85%; background: hsl(240 6% 12%); color: hsl(220 14% 93% / .9); border-radius: 14px 14px 2px 14px; padding: 6px 11px; font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.talk .mine { align-self: flex-end; max-width: 85%; background: rgb(255 255 255 / .08); color: hsl(220 14% 93% / .9); border-radius: 14px 14px 2px 14px; padding: 6px 11px; font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .talk .ans { display: flex; gap: 8px; align-items: flex-start; }
 .talk .ans > div { font-size: 13px; line-height: 1.55; color: #d6d6dc; flex: 1; min-width: 0; }
 .talk .ans .mark { margin-top: 1px; }
@@ -3487,7 +3493,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 /* a row in the card's place: Connect, Import. As tall with a spinner and words as with its button, so the row
    does not jump when a press turns it into one that works */
 .lone { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; padding: 4px 4px 0; min-height: 36px; }
-.state-line { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #d6d6dc; }
+.state-line { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: color-mix(in srgb, var(--ink) 84%, transparent); }
 .cta { display: inline-flex; height: 32px; align-items: center; gap: 6px; border: 0; border-radius: 8px; background: hsl(350 89% 60%); color: #fff; padding: 0 12px; font-size: 13px; font-weight: 600; }
 .cta:hover { background: hsl(350 89% 55%); }
 /* a full meter: RizzBot's sentence and "See plans", quiet (the card's own words and a bordered link, like Stop; a
@@ -3501,14 +3507,19 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .meterfoot .plans { height: 28px; font-size: 12px; padding: 0 10px; }
 /* a run going: the words, and her page's sweep under them (.job-sweep) */
 .working { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; padding: 4px 4px 0; }
-.working .what { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #d6d6dc; }
+.working .what { display: flex; align-items: center; gap: 8px; font-size: 13px; color: color-mix(in srgb, var(--ink) 84%, transparent); }
 /* Stop, at the end of a line that says a draft is being written: no taller than the line's words, and as wide
    while its stop is on the way (a spinner) as with its word, so neither the line's height nor its words move */
 .stop { display: inline-grid; place-items: center; flex: none; width: 46px; height: 18px; padding: 0; border: 1px solid rgb(255 255 255 / .14); border-radius: 6px; background: none; font-size: 11.5px; font-weight: 600; line-height: 1; color: hsl(240 6% 66%); transition: color .15s, border-color .15s, background .15s; }
 .stop:hover { color: hsl(220 14% 93%); border-color: rgb(255 255 255 / .28); background: rgb(255 255 255 / .05); }
 .stop[disabled], .stop[disabled]:hover { cursor: default; color: hsl(240 6% 66%); border-color: rgb(255 255 255 / .14); background: none; }
 .stop .spin { width: 12px; height: 12px; }
-.track { width: 220px; max-width: 100%; height: 3px; border-radius: 999px; background: rgb(255 255 255 / .07); overflow: hidden; }
+/* Stop and "See plans" on the page itself (in the card they keep the card's colours) */
+.working .stop, .working .stop[disabled], .working .stop[disabled]:hover { color: color-mix(in srgb, var(--ink) 66%, transparent); border-color: color-mix(in srgb, var(--ink) 14%, transparent); }
+.lone .plans { color: color-mix(in srgb, var(--ink) 84%, transparent); border-color: color-mix(in srgb, var(--ink) 14%, transparent); }
+.working .stop:not([disabled]):hover, .lone .plans:hover { color: var(--ink); border-color: color-mix(in srgb, var(--ink) 28%, transparent); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.working .stop:focus-visible, .lone .plans:focus-visible, .lone .cta:focus-visible { outline-color: var(--ink); }
+.track { width: 220px; max-width: 100%; height: 3px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 7%, transparent); overflow: hidden; }
 .sweep { height: 100%; width: 40%; border-radius: 999px; background: hsl(350 89% 60% / .8); animation: rzsweep 1.7s ease-in-out infinite; }
 @keyframes rzsweep { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
 
@@ -3516,29 +3527,32 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .dock { padding: var(--box-room, 2px 16px 10px); position: relative; }
 /* (the tag sits on the box's top edge: the line over the box keeps clear of it) */
 .dock .err:not([hidden]) { margin-bottom: 6px; }
-.dock .err { width: auto; min-width: 0; text-align: left; padding: 0 4px 6px; }
+.dock .err { width: auto; min-width: 0; text-align: left; padding: 0 4px 6px; color: color-mix(in srgb, #f87171 70%, var(--ink)); }
 /* RizzBot's box must never be taken for the site's own field right under it (owner, 2026-11-30: a note meant
    for RizzBot typed into her chat "would be really embarrassing"): it is RizzBot's red, all of it, with a tag
-   on its edge that says where its words go; under the keyboard its edge is solid red with a ring */
-.cbox { container: box / inline-size; position: relative; border-radius: 12px; border: 1px solid hsl(350 89% 60% / .6); background: hsl(350 42% 10%); box-shadow: 0 8px 28px -10px rgba(0, 0, 0, .75); transition: border-color .15s, box-shadow .15s; }
-.cbox:has(textarea:focus-visible) { border-color: hsl(350 89% 62%); box-shadow: 0 0 0 3px hsl(350 89% 60% / .28), 0 8px 28px -10px rgba(0, 0, 0, .75); }
-.cbox .tag { position: absolute; top: -9px; left: 12px; z-index: 1; display: inline-flex; align-items: center; height: 17px; padding: 0 7px; border-radius: 999px; background: hsl(350 89% 60%); color: #fff; font: 600 10.5px/1 var(--round); letter-spacing: .02em; pointer-events: none; user-select: none; }
-.cbox .r1 { display: flex; align-items: flex-start; padding: 6px 6px 0; }
+   on its edge that says where its words go; under the keyboard its edge is solid red with a ring. The glass look kept
+   the red (the owner, 2026-12-28: "the red color for the input field should stay so you dont accidentally use the wrong
+   one"). Its shade is a see-through black over one colour, so the colour can go over to grey and back slowly (.away). Its shadow is
+   short too: on a light page it lies on the site's own field */
+.cbox { container: box / inline-size; position: relative; border-radius: 18px; border: 1px solid hsl(350 89% 68% / .5); background: linear-gradient(rgb(0 0 0 / 0), rgb(0 0 0 / .39)) border-box hsl(350 50% 23%); box-shadow: 0 8px 28px -10px rgb(0 0 0 / .75), inset 0 1px 0 hsl(350 100% 88% / .16); transition: border-color .15s, box-shadow .15s; }
+.cbox:has(textarea:focus-visible) { border-color: hsl(350 89% 66%); box-shadow: 0 0 0 3px hsl(350 89% 60% / .3), 0 8px 28px -10px rgb(0 0 0 / .75), inset 0 1px 0 hsl(350 100% 88% / .16); }
+.cbox .tag { position: absolute; top: -9px; left: 16px; z-index: 1; display: inline-flex; align-items: center; height: 17px; padding: 0 7px; border-radius: 999px; background: hsl(350 89% 60%); color: #fff; font: 600 10.5px/1 var(--round); letter-spacing: .02em; pointer-events: none; user-select: none; }
+.cbox .r1 { display: flex; align-items: flex-start; padding: 6px 2px 0 10px; }
 /* a size up from her page's 14px: beside Tinder's own 17px field the smaller one read as too small (owner, 2026-11-29) */
 .cbox textarea { display: block; min-height: 34px; min-width: 0; flex: 1; resize: none; background: transparent; border: 0; padding: 6px; font-family: inherit; font-size: 16px; line-height: 22px; color: hsl(220 14% 93%); outline: none; scrollbar-width: none; margin: 0; }
 .cbox textarea:focus-visible { outline: none; }
 .cbox textarea { caret-color: hsl(350 89% 66%); }
 /* the hint is one line: in a narrow chat (a phone) it wrapped, and its second line was cut off by the box */
-.cbox textarea::placeholder { color: hsl(350 45% 78% / .5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cbox textarea::placeholder { color: hsl(350 60% 88% / .6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cbox textarea:disabled { opacity: .5; cursor: default; }
-.cbox .r2 { margin-top: 4px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid hsl(350 89% 60% / .16); padding: 6px; }
+.cbox .r2 { margin-top: 4px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid hsl(350 100% 88% / .1); padding: 6px 6px 6px 9px; }
 /* (the row's controls are dimmed, never the row: an opacity on the row would shut its menus into a layer of their
    own, see-through and under the box's tag, as they were while a draft was being written, 2026-12-18) */
 .cbox .r2.dimmed > .l > button, .cbox .r2.dimmed > .r > button { opacity: .7; }
 /* a line is going out to her (typed out, or at once): the whole box is shut until it is sent. Grey, no colour left in it, nothing in it
    takes a press, and a spinner stands where his words would start (nothing moves: the box keeps its size) */
 .cbox { transition: border-color .2s, background .2s, box-shadow .15s; }
-.cbox.away { border-color: hsl(240 6% 30%); background: hsl(240 6% 9%); cursor: default; }
+.cbox.away { border-color: hsl(240 6% 34%); background-color: hsl(240 6% 15%); box-shadow: 0 8px 28px -10px rgb(0 0 0 / .75), inset 0 1px 0 rgb(255 255 255 / .09); cursor: default; }
 .cbox.away .tag { background: hsl(240 5% 34%); color: rgb(255 255 255 / .85); }
 .cbox.away .r1, .cbox.away .r2 { pointer-events: none; }
 .cbox.away .r2 { border-top-color: hsl(240 6% 30% / .5); }
@@ -3581,8 +3595,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 @container box (max-width: 284px) { .paced ~ .r .sug { min-width: 0; } .paced ~ .r .sug > span:first-child:not(:only-child) { display: none !important; } }
 @container box (max-width: 260px) { .paced .pace > span:first-child { display: none !important; } }
 @container box (max-width: 240px) { .paced ~ .r .open { display: none; } }
+/* (a menu keeps to the row's own room in a narrow box: 9px at the left, 6px at the right) */
 .menu .h { padding: 6px 8px 4px; font-size: 11px; font-weight: 600; letter-spacing: .03em; color: hsl(240 6% 66%); }
-.menu { position: absolute; left: clamp(0px, 100cqw - 268px, var(--at, 0px)); bottom: calc(100% + 6px); z-index: 14; width: 256px; max-width: calc(100cqw - 12px); background: hsl(240 7% 9%); border: 0; border-radius: 10px; padding: 4px; box-shadow: 0 12px 32px rgb(0 0 0 / .6); display: none; flex-direction: column; }
+.menu { position: absolute; left: clamp(0px, 100cqw - 271px, var(--at, 0px)); bottom: calc(100% + 6px); z-index: 14; width: 256px; max-width: calc(100cqw - 15px); background: hsl(240 7% 9%); border: 0; border-radius: 10px; padding: 4px; box-shadow: 0 12px 32px rgb(0 0 0 / .6); display: none; flex-direction: column; }
 .menu[data-open="1"] { display: flex; }
 .menu button { display: flex; align-items: flex-start; gap: 10px; border: 0; background: none; border-radius: 6px; padding: 8px; text-align: left; color: hsl(220 14% 93%); }
 .menu button:hover { background: hsl(240 6% 15%); }
@@ -3594,7 +3609,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .menu small { display: block; font-size: 12px; line-height: 1.375; color: hsl(240 6% 66%); }
 .menu svg { margin-top: 2px; color: hsl(240 6% 66%); }
 .menu .tick svg { color: hsl(220 14% 93%); }
-.sug { display: flex; height: 32px; min-width: 100px; flex: none; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 8px; background: hsl(350 89% 60%); padding: 0 12px; font-size: 13px; font-weight: 600; color: #fff; transition: background .15s; }
+.sug { display: flex; height: 32px; min-width: 100px; flex: none; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 11px; background: hsl(350 89% 60%); padding: 0 12px; font-size: 13px; font-weight: 600; color: #fff; transition: background .15s; }
 .sug:hover { background: hsl(350 89% 60% / .9); }
 .sug[disabled] { opacity: .5; pointer-events: none; }
 .sug .up svg { margin-left: -3px; }
@@ -3770,6 +3785,13 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				if (cardRoom && wrap.style.getPropertyValue("--card-room") !== cardRoom) wrap.style.setProperty("--card-room", cardRoom);
 				if (room && wrap.style.getPropertyValue("--box-room") !== room) wrap.style.setProperty("--box-room", room);
 			}
+			this.paint();
+		}
+		paint() {
+			const field = this.page.spot()?.field;
+			const ink = field ? this.win.getComputedStyle(field).color : "";
+			if (!ink || ink === "rgba(0, 0, 0, 0)") return;
+			for (const wrap of [this.cardWrap, this.boxWrap]) if (wrap.style.getPropertyValue("--ink") !== ink) wrap.style.setProperty("--ink", ink);
 		}
 		shadow(part) {
 			const host = this.doc.createElement("rizzbot-connect-inchat");
@@ -4459,6 +4481,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				this.footFor = null;
 			}
 			this.settle();
+			if (moved) this.paint();
 			if (moved && this.cardHost.isConnected) this.entranceOver();
 			if (pull && stick && parts?.scroller) this.toFoot(parts.scroller);
 			this.wasCard = this.cardHost.isConnected;
@@ -4529,6 +4552,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				const measured = this.cardHost.isConnected ? [this.page.cardRoom, this.page.bubbleFont] : [];
 				if (this.boxHost.isConnected) measured.push(this.page.boxRoom);
 				if (measured.some((m) => typeof m === "function")) this.dress();
+				else if (this.cardHost.isConnected || this.boxHost.isConnected) this.paint();
 			}, inchatTiming.clockMs);
 			const Sizes = this.win.ResizeObserver;
 			if (Sizes) new Sizes(() => this.settle()).observe(this.cardHost);
