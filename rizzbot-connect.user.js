@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.33.1
+// @version      1.33.2
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -4355,7 +4355,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const sending = card.kind === "drafts" ? card.sending : null;
 			const short = this.boxWidth > 0 && this.boxWidth < (sending ? HINT_ROOM.sending : HINT_ROOM.empty);
 			const way = sending?.typed ? "Typing" : "Sending";
-			const words = sending ? short ? `${way}. Stay in this chat.` : `${way} to her on ${this.page.name}. Stay in this chat until it is sent.` : this.page.boxHint ?? (short ? "Ask anything" : `to RizzBot: ask anything, tweak a line, or press ${pressWord(card.kind)}`);
+			const words = sending ? short ? `${way}. Stay in this chat.` : `${way} to her on ${this.page.name}. Stay in this chat until it is sent.` : this.page.boxHint ?? (short ? "Ask anything, or tweak a line" : `to RizzBot: ask anything, tweak a line, or press ${pressWord(card.kind)}`);
 			if (ta.placeholder !== words) ta.placeholder = words;
 		}
 		face() {
