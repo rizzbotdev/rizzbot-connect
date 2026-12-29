@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.33.2
+// @version      1.34.0
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -540,6 +540,34 @@
 			return this.rests() ? handTiming.restGapMs : handTiming.gapMs;
 		}
 	};
+	function readMove(v, name) {
+		if (!v || typeof v !== "object") return null;
+		const { to, number, app } = v;
+		if (to !== "text" && to !== "other") return null;
+		return {
+			to,
+			name,
+			number: typeof number === "string" && /^\+\d{6,15}$/.test(number) ? number : null,
+			app: app === "imessage" || app === "gmessages" ? app : null
+		};
+	}
+	var PHONE = /Android|iPhone|iPad|iPod/i;
+	function textPress(m, words, agent) {
+		const app = /Android/i.test(agent) ? "gmessages" : /iPhone|iPad|iPod/i.test(agent) ? "imessage" : m.app ?? "imessage";
+		if (app === "gmessages" && !PHONE.test(agent)) return {
+			app,
+			href: "https://messages.google.com/web/conversations/new",
+			tab: true,
+			copy: m.number ?? words
+		};
+		const mark = /iPhone|iPad|iPod|Macintosh/i.test(agent) ? "&" : "?";
+		return {
+			app,
+			href: `sms:${m.number ?? ""}${mark}body=${encodeURIComponent(words)}`,
+			tab: false,
+			copy: words
+		};
+	}
 	var CHESS_ICON = {
 		1: "data:image/png;base64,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",
 		2: "data:image/png;base64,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",
@@ -2044,6 +2072,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 					title: str$4(h.title),
 					why: str$4(h.why) ?? ""
 				} : null,
+				move: readMove(d.move, girl.name),
 				grading: d.grading === true,
 				graded: d.graded === true || lines.some((l) => l.grade)
 			};
@@ -2117,6 +2146,20 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			candidate_index: line.index,
 			bubbles: true,
 			app
+		}, 3e4);
+	}
+	async function copyForText(doc, press, number) {
+		const copied = await copyText(doc, press.copy);
+		if (!press.tab || !number) return null;
+		return copied ? "Her number is copied. Paste it there: her drafts wait in that chat." : `Her number is ${number}. Type it there: her drafts wait in that chat.`;
+	}
+	async function moveChat(api, slug, app) {
+		await api.call("POST", `/api/girls/${encodeURIComponent(slug)}/chat-app`, { platform: app }, 3e4);
+	}
+	async function stayHere(api, slug, setId, app) {
+		await api.call("POST", `/api/girls/${encodeURIComponent(slug)}/chat-app`, {
+			stay: setId,
+			platform: app
 		}, 3e4);
 	}
 	function staleSets(host, key, kept = 60) {
@@ -3363,6 +3406,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 	var svg = (d, fill = "none") => `<svg viewBox="0 0 24 24" fill="${fill}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 	var ICON$1 = {
 		send: svg("<path d=\"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z\"/><path d=\"m21.854 2.147-10.94 10.939\"/>"),
+		text: svg("<path d=\"M7.9 20A9 9 0 1 0 4 16.1L2 22Z\"/><path d=\"M8 12h.01\"/><path d=\"M12 12h.01\"/><path d=\"M16 12h.01\"/>"),
 		chev: svg("<path d=\"m6 9 6 6 6-6\"/>"),
 		right: svg("<path d=\"m9 18 6-6-6-6\"/>"),
 		check: svg("<path d=\"M20 6 9 17l-5-5\"/>"),
@@ -3429,6 +3473,18 @@ svg { width: 16px; height: 16px; flex: none; display: block; }
 .plane { width: 32px; height: 30px; border-radius: 8px; border: 0; background: hsl(350 89% 60%); color: #fff; display: grid; place-items: center; transition: background .15s; padding: 0; }
 .plane:hover { background: hsl(350 89% 55%); }
 .plane[disabled] { background: rgb(255 255 255 / .08); color: #8b8b94; cursor: default; }
+/* drafts that go to her number (move.ts, the owner's pick B): a dot in Send's place, one green button under the lines */
+.dot { width: 32px; height: 36px; border: 0; background: none; padding: 0; display: grid; place-items: center; border-radius: 8px; }
+.dot::before { content: ""; box-sizing: border-box; width: 20px; height: 20px; border-radius: 50%; border: 2px solid hsl(240 5% 46%); transition: border-color .15s; }
+.dot:hover::before { border-color: hsl(240 6% 66%); }
+.dot[aria-checked="true"]::before { border: 6px solid hsl(160 84% 39%); }
+.go { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; margin: 4px 2px 0; padding: 0 14px; border-radius: 12px; background: hsl(160 84% 39%); color: hsl(164 86% 8%); font-size: 15px; font-weight: 700; text-decoration: none; transition: background .15s; }
+.go:hover { background: hsl(160 84% 43%); }
+.go:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.go span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stay { position: relative; align-self: flex-end; border: 0; background: none; border-radius: 8px; padding: 9px 8px 7px; font-size: 12.5px; color: hsl(240 6% 66%); transition: color .15s; }
+.stay:hover { color: hsl(220 14% 93%); }
+.sign { position: relative; width: 0; min-width: 100%; margin: 0; padding: 4px 6px 2px; text-align: right; font-size: 12.5px; color: hsl(240 6% 66%); }
 .seat { width: 28px; height: 32px; display: grid; place-items: center; border-radius: 8px; border: 0; background: none; color: hsl(240 6% 66% / .5); padding: 0; flex: none; cursor: default; }
 button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05); color: hsl(220 14% 93%); }
 .seat img { width: 20px; height: 20px; display: block; }
@@ -3641,6 +3697,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		};
 		cardKey = "";
 		openSet = null;
+		picked = null;
 		pace = "auto";
 		paceBtn = null;
 		paceMenu = null;
@@ -3772,6 +3829,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (this.noteTimer !== null) this.win.clearTimeout(this.noteTimer);
 			this.noteTimer = this.win.setTimeout(() => {
 				this.noteTimer = null;
+				if (this.doc.visibilityState === "hidden") return;
 				this.note = null;
 				this.boxResized(() => this.face());
 			}, NOTE_MS);
@@ -3913,6 +3971,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				this.view.card,
 				this.cardError,
 				this.view.card.kind === "drafts" && this.openSet === this.view.card.drafts.id,
+				this.picked?.set ?? "",
+				this.picked?.line ?? 0,
 				msgs.length,
 				msgs[msgs.length - 1]?.text ?? ""
 			]);
@@ -4018,7 +4078,10 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const card = this.el("div", "card");
 			if (d.hold) card.append(this.holdRow(d.hold));
 			const pending = d.grading;
-			d.lines.forEach((line) => card.append(this.row(d, line, v.sending, pending)));
+			const texts = !v.sending && d.move?.to === "text" && this.on.onText ? this.pickedLine(d) : null;
+			if (d.move?.to === "other" && this.on.onText) card.append(this.el("p", "sign", "These are for the other app she gave you."));
+			d.lines.forEach((line) => card.append(this.row(d, line, v.sending, pending, texts)));
+			if (texts) card.append(...this.textFoot(d, texts));
 			const side = v.sending ? `${v.sending.typed ? "typing" : "sending"} ${Math.min(v.sending.done + 1, v.sending.of)} of ${v.sending.of}` : v.working ? v.working : pending && !d.lines.every((l) => l.grade) ? "grading" : null;
 			const sideEl = () => {
 				const s = this.el("span", "side");
@@ -4121,15 +4184,47 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			row.append(hi, hb);
 			return row;
 		}
-		row(d, line, sending, pending) {
+		pickedLine(d) {
+			return this.picked?.set === d.id && d.lines.find((l) => l.index === this.picked.line) || d.lines[0];
+		}
+		textFoot(d, line) {
+			const press = textPress(d.move, line.text, this.win.navigator.userAgent);
+			const go = this.el("a", "go");
+			go.href = press.href;
+			if (press.tab) {
+				go.target = "_blank";
+				go.rel = "noopener";
+			}
+			go.append(this.icon("text"), this.el("span", void 0, `Text ${d.move.name}`));
+			go.addEventListener("click", () => this.on.onText?.(d.id, press));
+			const stay = this.button("stay", `still on ${this.page.name}`, () => this.on.onStay?.(d.id));
+			stay.textContent = `Still on ${this.page.name}`;
+			return [go, stay];
+		}
+		row(d, line, sending, pending, texts) {
 			const busy = sending?.line === line.index;
 			const row = this.el("div", `rowd${sending && !busy ? " dim" : ""}`);
 			const ctl = this.el("span", "ctl");
-			const plane = this.button("plane", busy ? "sending" : `send this line on ${this.page.name}`, () => this.on.onSend(d.id, line));
-			plane.title = `Send on ${this.page.name}`;
-			plane.append(busy ? this.spinner() : this.icon("send"));
-			if (sending) plane.disabled = true;
-			ctl.append(plane);
+			if (texts) {
+				const dot = this.button("dot", line === texts ? "this line goes out as a text" : "text her this line", () => {
+					const at = dot.getRootNode().activeElement === dot;
+					this.picked = {
+						set: d.id,
+						line: line.index
+					};
+					this.draw();
+					if (at) this.cardWrap.querySelector(".dot[aria-checked=\"true\"]")?.focus({ preventScroll: true });
+				});
+				dot.setAttribute("role", "radio");
+				dot.setAttribute("aria-checked", String(line === texts));
+				ctl.append(dot);
+			} else {
+				const plane = this.button("plane", busy ? "sending" : `send this line on ${this.page.name}`, () => this.on.onSend(d.id, line));
+				plane.title = `Send on ${this.page.name}`;
+				plane.append(busy ? this.spinner() : this.icon("send"));
+				if (sending) plane.disabled = true;
+				ctl.append(plane);
+			}
 			const bubs = this.el("div", "bubs");
 			bubs.append(...bubblesOf(line.text).map((b, j) => this.el("div", `bub${busy && j < sending.done ? " gone" : ""}`, b)));
 			row.append(ctl, bubs);
@@ -4539,6 +4634,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			]) this.doc.addEventListener(name, touch, {
 				capture: true,
 				passive: true
+			});
+			this.doc.addEventListener("visibilitychange", () => {
+				if (this.note && this.doc.visibilityState !== "hidden") this.say(this.note);
 			});
 			let queued = false;
 			let quickLeft = QUICK_PUTBACKS;
@@ -8210,6 +8308,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		};
 		const inchat = new InChat(doc, win, {
 			onSend: (setId, line) => void runSend(setId, line),
+			onText: (setId, press) => void runMove(setId, press),
+			onStay: (setId) => void runMove(setId, null),
 			onSuggest: () => void runStart(null),
 			onAsk: (text) => void runStart(text),
 			onConnect: () => deps.showConnect(),
@@ -8434,6 +8534,35 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			} finally {
 				refresh();
 			}
+		}
+		let moves = Promise.resolve();
+		async function runMove(setId, press) {
+			const open = openThread();
+			const girl = open ? deps.girl(open) : null;
+			const answer = open ? drafts.get(key(open)) : void 0;
+			if (!open || !girl || !answer?.girl || answer.drafts?.id !== setId) return;
+			const { slug } = answer.girl;
+			cardError.delete(open);
+			boxError.delete(open);
+			if (press) copyForText(doc, press, answer.drafts.move?.number ?? null).then((note) => {
+				if (!note || openThread() !== open) return;
+				refresh();
+				inchat.say(note);
+			});
+			try {
+				const api = createApi(host);
+				const told = moves.then(() => press ? moveChat(api, slug, press.app) : stayHere(api, slug, setId, "instagram"));
+				moves = told.catch(() => {});
+				await told;
+				cardError.delete(open);
+			} catch (e) {
+				cardError.set(open, {
+					set: setId,
+					text: e instanceof Error ? e.message : "RizzBot could not be reached. Try again."
+				});
+			}
+			drafts.refresh(key(open), whoOf(girl), true);
+			refresh();
 		}
 		async function runSend(setId, line) {
 			const open = openThread();
@@ -11724,6 +11853,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		instagram: "Instagram",
 		whatsapp: "WhatsApp",
 		imessage: "iMessage",
+		gmessages: "Google Messages",
 		snapchat: "Snapchat",
 		telegram: "Telegram"
 	};
@@ -12839,6 +12969,8 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		let boxOf = matchFromPath(win.location.pathname);
 		const inchat = new InChat(doc, win, {
 			onSend: (setId, line) => void runSend(setId, line),
+			onText: (setId, press) => void runMove(setId, press),
+			onStay: (setId) => void runMove(setId, null),
 			onSuggest: () => void runStart(null),
 			onAsk: (text) => void runStart(text),
 			onConnect: () => showConnect(),
@@ -13414,6 +13546,36 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				refresh();
 				scheduleRuns(runsTiming.fastMs);
 			}
+		}
+		let moves = Promise.resolve();
+		async function runMove(setId, press) {
+			const open = matchFromPath(win.location.pathname);
+			const answer = open ? drafts.get(open) : void 0;
+			if (!open || !answer?.girl || answer.drafts?.id !== setId) return;
+			const { slug } = answer.girl;
+			cardError.delete(open);
+			boxError.delete(open);
+			stopped.delete(open);
+			if (press) copyForText(doc, press, answer.drafts.move?.number ?? null).then((note) => {
+				if (!note || matchFromPath(win.location.pathname) !== open) return;
+				refresh();
+				inchat.say(note);
+			});
+			try {
+				const api = createApi(host);
+				const told = moves.then(() => press ? moveChat(api, slug, press.app) : stayHere(api, slug, setId, "tinder"));
+				moves = told.catch(() => {});
+				await told;
+				cardError.delete(open);
+			} catch (e) {
+				cardError.set(open, {
+					set: setId,
+					text: e instanceof Error ? e.message : "RizzBot could not be reached. Try again."
+				});
+			}
+			drafts.refresh(open, { tinder_match: open }, true);
+			scheduleSync(0);
+			refresh();
 		}
 		async function runSend(setId, line) {
 			const open = matchFromPath(win.location.pathname);
