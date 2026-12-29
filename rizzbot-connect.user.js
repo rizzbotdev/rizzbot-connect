@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.33.0
+// @version      1.33.1
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -3614,6 +3614,10 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .sug[disabled] { opacity: .5; pointer-events: none; }
 .sug .up svg { margin-left: -3px; }
 `;
+	var HINT_ROOM = {
+		empty: 440,
+		sending: 540
+	};
 	var JUST_OPENED_MS = 2e3;
 	var NOTE_MS = 7e3;
 	var QUICK_PUTBACKS = 3;
@@ -4177,14 +4181,14 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const ta = this.el("textarea");
 			ta.rows = 1;
 			ta.setAttribute("aria-label", "message to RizzBot");
-			ta.placeholder = this.page.boxHint ?? `to RizzBot: ask anything, tweak a line, or press ${pressWord(this.view.card.kind)}`;
+			this.field = ta;
+			this.hint();
 			ta.addEventListener("input", () => {
 				this.boxResized(() => {
 					const grew = this.grow();
 					return this.face() || grew;
 				});
 			});
-			this.field = ta;
 			this.cbox = box;
 			r1.append(this.spinner(), ta);
 			const tag = this.el("span", "tag", "to RizzBot");
@@ -4343,6 +4347,17 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const stick = this.page.atFoot(scroller);
 			if (change() && stick && scroller) this.toFoot(scroller);
 		}
+		boxWidth = 0;
+		hint() {
+			const ta = this.field;
+			if (!ta) return;
+			const { card } = this.view;
+			const sending = card.kind === "drafts" ? card.sending : null;
+			const short = this.boxWidth > 0 && this.boxWidth < (sending ? HINT_ROOM.sending : HINT_ROOM.empty);
+			const way = sending?.typed ? "Typing" : "Sending";
+			const words = sending ? short ? `${way}. Stay in this chat.` : `${way} to her on ${this.page.name}. Stay in this chat until it is sent.` : this.page.boxHint ?? (short ? "Ask anything" : `to RizzBot: ask anything, tweak a line, or press ${pressWord(card.kind)}`);
+			if (ta.placeholder !== words) ta.placeholder = words;
+		}
 		face() {
 			const sug = this.sug;
 			if (!sug || !this.field) return false;
@@ -4367,7 +4382,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (sug.getAttribute("aria-label") !== label) sug.setAttribute("aria-label", label);
 			const title = !has ? about : over ? "send to RizzBot: the draft being written stops, and RizzBot answers this (enter)" : "send to RizzBot (enter)";
 			if (sug.title !== title) sug.title = title;
-			const typingOut = going && this.view.card.kind === "drafts" && !!this.view.card.sending?.typed;
 			if (this.cbox && this.cbox.classList.contains("away") !== going) {
 				this.cbox.classList.toggle("away", going);
 				this.cbox.setAttribute("aria-busy", String(going));
@@ -4377,8 +4391,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					this.togglePaceMenu(false);
 				}
 			}
-			const hint = going ? `${typingOut ? "Typing" : "Sending"} to her on ${this.page.name}. Stay in this chat until it is sent.` : this.page.boxHint ?? `to RizzBot: ask anything, tweak a line, or press ${word}`;
-			if (this.field.placeholder !== hint) this.field.placeholder = hint;
+			this.hint();
 			sug.disabled = waits;
 			this.row2?.classList.toggle("dimmed", waits);
 			if (this.reimportItem && this.reimportItem.disabled !== this.view.box.reimportWaits) this.reimportItem.disabled = this.view.box.reimportWaits;
@@ -4556,6 +4569,14 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			}, inchatTiming.clockMs);
 			const Sizes = this.win.ResizeObserver;
 			if (Sizes) new Sizes(() => this.settle()).observe(this.cardHost);
+			if (Sizes && this.cbox) {
+				const box = this.cbox;
+				new Sizes(() => {
+					if (!box.isConnected) return;
+					this.boxWidth = box.offsetWidth;
+					this.hint();
+				}).observe(box);
+			}
 			this.place();
 		}
 	};
