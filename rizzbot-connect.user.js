@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.37.0
+// @version      1.37.1
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -7582,13 +7582,14 @@ ${GHOST_CSS}
 		};
 	}
 	var MAX_BODY$1 = 26214400;
-	var MAX_FRAME = 2097152;
+	var MAX_ASKED = 2097152;
+	var MAX_WAITING = 8388608;
 	var isObj$1 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 	function variablesOf(body, op) {
 		let params = null;
 		try {
 			if (typeof body === "string") {
-				if (body.length > MAX_FRAME || !body.includes(op)) return null;
+				if (body.length > MAX_ASKED || !body.includes(op)) return null;
 				params = new URLSearchParams(body);
 			} else if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) params = body;
 			if (!params || params.get("fb_api_req_friendly_name") !== op) return null;
@@ -7633,42 +7634,87 @@ ${GHOST_CSS}
 		}
 		return null;
 	}
-	function closeOf(text, i) {
-		let depth = 0;
-		let quoted = false;
-		for (let k = i; k < text.length; k++) {
-			const c = text[k];
-			if (quoted) {
-				if (c === "\\") k++;
-				else if (c === "\"") quoted = false;
-			} else if (c === "\"") quoted = true;
-			else if (c === "{" || c === "[") depth++;
-			else if ((c === "}" || c === "]") && --depth === 0) return k;
+	var utf8 = (bytes) => new TextDecoder().decode(bytes);
+	var jsonOf = (s) => {
+		try {
+			return JSON.parse(s);
+		} catch {
+			return;
 		}
-		return -1;
-	}
-	function jsonPast(bytes, reach, open, want) {
-		for (let i = 0; i < Math.min(reach, bytes.length); i++) {
-			if (!open(bytes[i])) continue;
-			const text = new TextDecoder().decode(bytes.subarray(i));
-			let value;
-			try {
-				value = JSON.parse(text);
-			} catch {
-				const end = closeOf(text, 0);
-				if (end <= 0) continue;
-				try {
-					value = JSON.parse(text.slice(0, end + 1));
-				} catch {
-					continue;
-				}
+	};
+	var ONE_BYTE = new Set([
+		2,
+		4,
+		9,
+		10
+	]);
+	var NO_BODY = new Set([8, 14]);
+	var DATA = 13;
+	var KINDS$1 = new Set([
+		...ONE_BYTE,
+		...NO_BODY,
+		DATA,
+		3,
+		5,
+		6,
+		7,
+		12,
+		15
+	]);
+	function packetsIn(bytes) {
+		const carried = [];
+		let at = 0;
+		while (at < bytes.length) {
+			const kind = bytes[at];
+			if (!KINDS$1.has(kind)) return {
+				carried,
+				rest: new Uint8Array(0)
+			};
+			if (ONE_BYTE.has(kind)) {
+				at++;
+				continue;
 			}
-			if (want(value)) return value;
+			let p = at + 1 + (kind >= 5 && kind <= 8 ? 1 : kind >= 12 && kind <= 15 ? 2 : 0);
+			if (!NO_BODY.has(kind)) {
+				if (p + 3 > bytes.length) break;
+				const from = p + 3;
+				p = from + (bytes[p] | bytes[p + 1] << 8 | bytes[p + 2] << 16);
+				if (p <= bytes.length && kind === DATA) carried.push(bytes.subarray(from + 2, p));
+			}
+			if (p > bytes.length) break;
+			at = p;
 		}
+		return {
+			carried,
+			rest: bytes.subarray(at)
+		};
 	}
-	function frameJson(bytes) {
-		if (bytes.length < 24 || bytes.length > MAX_FRAME) return void 0;
-		return jsonPast(bytes, 24, (b) => b === 123, (v) => isObj$1(v) && Object.keys(v).length > 0);
+	function fieldsOf(bytes, field) {
+		const out = [];
+		let at = 0;
+		const number = () => {
+			let v = 0;
+			for (let by = 1; at < bytes.length; by *= 128) {
+				const b = bytes[at++];
+				v += (b & 127) * by;
+				if (b < 128) return v;
+			}
+			return NaN;
+		};
+		while (at < bytes.length) {
+			const tag = number();
+			const kind = tag % 8;
+			if (kind === 0) number();
+			else if (kind === 1) at += 8;
+			else if (kind === 5) at += 4;
+			else if (kind === 2) {
+				const size = number();
+				if (!(at + size <= bytes.length)) break;
+				if (Math.floor(tag / 8) === field) out.push(bytes.subarray(at, at + size));
+				at += size;
+			} else break;
+		}
+		return out;
 	}
 	function recordsIn(value) {
 		const out = [];
@@ -7678,17 +7724,18 @@ ${GHOST_CSS}
 		}
 		return out;
 	}
-	function syncRecords(frame, atob) {
-		if (!isObj$1(frame) || typeof frame.payload !== "string" || frame.payload.length < 40 || frame.payload.length > MAX_FRAME) return [];
+	function syncRecords(carried, atob) {
+		const said = carried[0] === 123 ? jsonOf(utf8(carried)) : void 0;
+		if (!isObj$1(said) || typeof said.payload !== "string") return [];
 		let bytes;
 		try {
-			const bin = atob(frame.payload);
+			const bin = atob(said.payload);
 			bytes = new Uint8Array(bin.length);
 			for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
 		} catch {
 			return [];
 		}
-		return recordsIn(jsonPast(bytes, 64, (b) => b === 91 || b === 123, (v) => recordsIn(v).length > 0));
+		return fieldsOf(bytes, 2).flatMap((operation) => fieldsOf(operation, 3)).flatMap((news) => fieldsOf(news, 2)).flatMap((json) => recordsIn(jsonOf(utf8(json))));
 	}
 	function isApiUrl(url, origin = "https://www.instagram.com") {
 		try {
@@ -7828,13 +7875,6 @@ ${GHOST_CSS}
 			const onLive = more.onLive;
 			const wsSend = WS.send;
 			const met = new WeakSet();
-			const read = (bytes) => {
-				try {
-					for (const record of syncRecords(frameJson(bytes), (s) => win.atob(s))) try {
-						onLive(record);
-					} catch {}
-				} catch {}
-			};
 			const hear = (sock) => {
 				let host = "";
 				try {
@@ -7843,12 +7883,28 @@ ${GHOST_CSS}
 					return;
 				}
 				if (!/(^|\.)instagram\.com$/.test(host)) return;
+				let waiting = new Uint8Array(0);
+				const read = (got) => {
+					try {
+						let bytes = got;
+						if (waiting.length) {
+							bytes = new Uint8Array(waiting.length + got.length);
+							bytes.set(waiting);
+							bytes.set(got, waiting.length);
+						}
+						const { carried, rest } = packetsIn(bytes);
+						waiting = rest.length <= MAX_WAITING ? rest.slice() : new Uint8Array(0);
+						for (const c of carried) for (const record of syncRecords(c, (s) => win.atob(s))) try {
+							onLive(record);
+						} catch {}
+					} catch {}
+				};
 				sock.addEventListener("message", (e) => {
 					try {
 						const d = e.data;
 						if (d instanceof win.ArrayBuffer || d instanceof ArrayBuffer) read(new Uint8Array(d));
 						else if (ArrayBuffer.isView(d)) read(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
-						else if (typeof Blob !== "undefined" && d instanceof Blob && d.size <= MAX_FRAME) d.arrayBuffer().then((b) => read(new Uint8Array(b)), () => {});
+						else if (typeof Blob !== "undefined" && d instanceof Blob) d.arrayBuffer().then((b) => read(new Uint8Array(b)), () => {});
 					} catch {}
 				});
 			};
@@ -8217,6 +8273,7 @@ ${GHOST_CSS}
 	var HANDLE = /^[a-z0-9._]{1,30}$/;
 	var olderOf = (info) => typeof info.has_next_page === "boolean" ? info.has_next_page : null;
 	var ASKED_KEPT = 50;
+	var NEW_MESSAGE = new Set(["SlideUQPPNewMessage", "SlideUQPPNewRavenMessage"]);
 	var ORPHANS_KEPT = 300;
 	var DmCapture = class {
 		now;
@@ -8225,6 +8282,7 @@ ${GHOST_CSS}
 		sent = [];
 		asked = [];
 		orphans = [];
+		loaded = new WeakSet();
 		constructor(now = () => Date.now()) {
 			this.now = now;
 		}
@@ -8236,7 +8294,7 @@ ${GHOST_CSS}
 			return this.threads;
 		}
 		live(record) {
-			if (!isObj(record) || record.__typename !== "SlideUQPPNewMessage" || !isObj(record.message)) return false;
+			if (!isObj(record) || !NEW_MESSAGE.has(record.__typename) || !isObj(record.message)) return false;
 			const node = record.message;
 			const id = str$2(node.message_id);
 			const named = [idStr(node.thread_fbid), idStr(record.thread_fbid)].filter((x) => !!x);
@@ -8250,7 +8308,8 @@ ${GHOST_CSS}
 				if (this.orphans.length > ORPHANS_KEPT) this.orphans.splice(0, this.orphans.length - ORPHANS_KEPT);
 				return false;
 			}
-			this.addLive(th, id, node);
+			const held = th.nodes.get(id);
+			if (!held || !this.loaded.has(held)) this.addLive(th, id, node);
 			this.version++;
 			return true;
 		}
@@ -8362,7 +8421,7 @@ ${GHOST_CSS}
 		}
 		detail(t, outer) {
 			const key = idStr(t.thread_key) ?? idStr(t.id) ?? idStr(outer.id);
-			if (!key) return false;
+			if (!key || !Array.isArray(t.users)) return false;
 			const ids = [
 				key,
 				idStr(t.thread_fbid),
@@ -8390,7 +8449,7 @@ ${GHOST_CSS}
 				this.threads.push(th);
 			}
 			for (const i of ids) th.aliases.add(i);
-			const users = Array.isArray(t.users) ? t.users.filter(isObj) : [];
+			const users = t.users.filter(isObj);
 			th.people = users.length;
 			th.group = t.is_group === true || users.length > 1;
 			const u = users.length === 1 ? users[0] : null;
@@ -8405,6 +8464,10 @@ ${GHOST_CSS}
 			th.rev++;
 			const conn = isObj(t.slide_messages) ? t.slide_messages : {};
 			const incoming = edgeIds(conn);
+			if (!isObj(t.slide_messages) || !incoming.length && Array.isArray(conn.edges) && conn.edges.length) {
+				if (th.detailAt) this.adopt(th);
+				return true;
+			}
 			if (th.nodes.size && incoming.length && !incoming.some((m) => th.nodes.has(m))) th.gap = true;
 			this.addNodes(th, conn, "newer");
 			const info = isObj(conn.page_info) ? conn.page_info : {};
@@ -8414,7 +8477,8 @@ ${GHOST_CSS}
 			return true;
 		}
 		olderPage(t, outer) {
-			const conn = isObj(t.slide_messages) ? t.slide_messages : {};
+			if (!isObj(t.slide_messages)) return false;
+			const conn = t.slide_messages;
 			const edges = Array.isArray(conn.edges) ? conn.edges.filter(isObj) : [];
 			const ids = [
 				idStr(t.id),
@@ -8437,6 +8501,7 @@ ${GHOST_CSS}
 				if (!n || !id) continue;
 				if (!th.nodes.has(id) && !fresh.includes(id)) fresh.push(id);
 				th.nodes.set(id, n);
+				this.loaded.add(n);
 			}
 			let low = 0;
 			let high = -1;
@@ -9169,6 +9234,8 @@ ${GHOST_CSS}
 	var PACES_KEY = "ig.paces";
 	var STALE_KEY$1 = "ig.staleSets";
 	var STALE_SAID_KEY$1 = "ig.staleSaid";
+	var KEPT_KEY = "ig.boxKept";
+	var KEPT_MS = 12e4;
 	var behindTiming$1 = { maxMs: 45e3 };
 	var BUSY$1 = "RizzBot is already working on her. Wait for it to finish.";
 	var stopTiming$1 = {
@@ -9209,6 +9276,9 @@ ${GHOST_CSS}
 		});
 		const boxText = new Map();
 		let boxOf = openThread();
+		let kept = host.get(KEPT_KEY, null);
+		if (kept) host.del(KEPT_KEY);
+		if (typeof kept?.text !== "string" || typeof kept.at !== "number" || Date.now() - kept.at > KEPT_MS) kept = null;
 		const paces = () => {
 			const v = host.get(PACES_KEY, {});
 			return v && typeof v === "object" ? v : {};
@@ -9423,6 +9493,11 @@ ${GHOST_CSS}
 				card: note && note.set === answer?.drafts?.id ? note.text : null,
 				box: open ? boxError.get(open) ?? failedLine(answer, drafting) ?? null : null
 			}, open, th?.detailAt ? th.nodes.size > 0 : null);
+			if (kept && open === kept.thread) {
+				const words = String(kept.text);
+				if (!inchat.boxText()) inchat.setBox(words);
+				if (inchat.boxText()) kept = null;
+			}
 		}
 		const refresh = () => {
 			draw();
@@ -9667,7 +9742,15 @@ ${GHOST_CSS}
 				}
 			},
 			key,
-			sending: () => sending !== null
+			sending: () => sending !== null,
+			keepWords: () => {
+				const text = inchat.boxText();
+				if (boxOf && text.trim()) host.set(KEPT_KEY, {
+					thread: boxOf,
+					text,
+					at: Date.now()
+				});
+			}
 		};
 	}
 	var voiceTiming = {
@@ -9966,9 +10049,14 @@ ${GHOST_CSS}
 			held: at >= 0
 		};
 	}
-	function newSince(th, last, lastAt = null) {
-		if (!th?.detailAt || !last) return null;
+	function newSince(th, last, lastAt = null, synced = false) {
+		if (!th?.detailAt || !last && !synced) return null;
 		const messages = messagesOf(th);
+		if (!last) return {
+			n: messages.length,
+			more: messages.length > 0 && (th.gap || th.older !== false),
+			hers: messages.some((m) => m.from === "her")
+		};
 		if (!messages.length) return null;
 		const { fresh, held } = freshAfter(messages, last, lastAt);
 		return {
@@ -10386,8 +10474,7 @@ ${GHOST_CSS}
 			};
 		}
 		function behind(threadId) {
-			const last = lastOf(threadId);
-			return behindOf(newSince(dm.thread(threadId), last.id, last.at), live.state(threadFromPath(win.location.pathname) ?? threadId));
+			return behindOf(newsOf(dm.thread(threadId)), live.state(threadFromPath(win.location.pathname) ?? threadId));
 		}
 		function lastOf(threadId) {
 			const last = host.get(lastKey(threadId), null);
@@ -10479,7 +10566,8 @@ ${GHOST_CSS}
 		const newsOf = (th) => {
 			if (!th) return null;
 			const last = lastOf(th.key);
-			return newSince(th, last.id, last.at);
+			const synced = typeof host.get(syncedKey(th.key), null) === "number" && !!host.get(whoKey(th.key), null);
+			return newSince(th, last.id, last.at, synced);
 		};
 		const timeOf = (iso) => {
 			const t = iso ? Date.parse(iso) : NaN;
@@ -10648,6 +10736,7 @@ ${GHOST_CSS}
 				const th = dm.thread(urlId);
 				if (lockOf(urlId)?.tab !== TAB || !pressed && !(th && autoDueFor(th, true))) return "busy";
 				newest = newestOf(th);
+				if (th?.gap) return "stuck";
 				let copy = null;
 				let read;
 				try {
@@ -10667,13 +10756,15 @@ ${GHOST_CSS}
 					return parked({ kind: "stuck" }, down(e));
 				}
 				const mark = copy;
-				if (!mark || !read.reached) return parked({ kind: "stuck" });
+				const whole = !mark && !lastOf(urlId).id && !read.truncated;
+				if (!whole && !read.reached) return parked({ kind: "stuck" });
+				if (whole && pressed && voice.waiting(urlId)) return "stuck";
 				const { truncated: _t, capped: _c, reached: _r, ...chat } = read;
 				const top = chat.messages[chat.messages.length - 1];
 				newest = top?.id ?? newest;
-				const markAt = timeOf(mark.at);
+				const markAt = timeOf(mark?.at);
 				const topAt = timeOf(top?.at);
-				if (mark.ig_id && markAt !== null && topAt !== null && markAt >= topAt && !chat.messages.some((m) => m.id === mark.ig_id || saysWords(m))) {
+				if (mark?.ig_id && markAt !== null && topAt !== null && markAt >= topAt && !chat.messages.some((m) => m.id === mark.ig_id || saysWords(m))) {
 					noteLast(urlId, mark.ig_id, markAt);
 					host.del(heldKey(urlId));
 					if (newestOf(dm.thread(urlId)) === newest) screenSynced(urlId);
@@ -10684,7 +10775,7 @@ ${GHOST_CSS}
 					answer = answerOf(200, await api.call("POST", "/api/girls/instagram-chat", {
 						chat: {
 							...chat,
-							full: false
+							full: whole
 						},
 						...pressed ? {} : { auto: true }
 					}, 6e4));
@@ -11595,6 +11686,7 @@ ${GHOST_CSS}
 					full,
 					at: Date.now()
 				});
+				ui?.keepWords();
 				panel.show({
 					kind: "card",
 					title: "Syncing your chat",
