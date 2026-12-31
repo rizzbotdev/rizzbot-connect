@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.34.0
+// @version      1.35.0
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -10,16 +10,15 @@
 // @supportURL   https://github.com/rizzbotdev/rizzbot-connect/issues
 // @downloadURL  https://github.com/rizzbotdev/rizzbot-connect/releases/latest/download/rizzbot-connect.user.js
 // @updateURL    https://github.com/rizzbotdev/rizzbot-connect/releases/latest/download/rizzbot-connect.meta.js
-// @include      /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//
+// @include      /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/recorder\/connect/
 // @match        https://messages.google.com/web/*
 // @match        https://www.instagram.com/*
 // @match        https://tinder.com/*
-// @match        https://rizzbotproject.vercel.app/*
+// @match        https://rizzbotproject.vercel.app/recorder/connect*
 // @sandbox      raw
 // @connect      rizzbotproject.vercel.app
 // @connect      localhost
 // @connect      127.0.0.1
-// @grant        GM_addValueChangeListener
 // @grant        GM_deleteValue
 // @grant        GM_getValue
 // @grant        GM_info
@@ -45,7 +44,6 @@
 		if (!no_symbols) __defProp(target, Symbol.toStringTag, { value: "Module" });
 		return target;
 	};
-	var _GM_addValueChangeListener = (() => typeof GM_addValueChangeListener != "undefined" ? GM_addValueChangeListener : void 0)();
 	var _GM_deleteValue = (() => typeof GM_deleteValue != "undefined" ? GM_deleteValue : void 0)();
 	var _GM_getValue = (() => typeof GM_getValue != "undefined" ? GM_getValue : void 0)();
 	var _GM_info = (() => typeof GM_info != "undefined" ? GM_info : void 0)();
@@ -55,11 +53,26 @@
 	var _GM_unregisterMenuCommand = (() => typeof GM_unregisterMenuCommand != "undefined" ? GM_unregisterMenuCommand : void 0)();
 	var _GM_xmlhttpRequest = (() => typeof GM_xmlhttpRequest != "undefined" ? GM_xmlhttpRequest : void 0)();
 	var _unsafeWindow = (() => typeof unsafeWindow != "undefined" ? unsafeWindow : void 0)();
+	var SILENT_MS = 5e3;
+	var RAW = new WeakMap();
+	function registerScoped(scoped, whole) {
+		RAW.set(scoped, whole);
+	}
+	function rawHost(host) {
+		return RAW.get(host) ?? host;
+	}
+	var IS_EXT = typeof __RBC_EXT__ !== "undefined" && __RBC_EXT__;
+	var DEV_SERVERS = !IS_EXT || typeof __RBC_DEV__ !== "undefined" && __RBC_DEV__;
+	var ONLY_HIS = IS_EXT;
+	var VOICE_BY_ITSELF = !IS_EXT;
+	var HOW_TO_UPDATE = IS_EXT ? "Your browser's extensions page, RizzBot Connect, check for updates" : "Tampermonkey, Utilities, Check for userscript updates";
+	var TEST_BUILD = typeof __RBC_TEST__ !== "undefined" && __RBC_TEST__;
 	var jsonParse = JSON.parse;
 	var jsonStringify = JSON.stringify;
 	var apply = Reflect.apply;
 	var ownKeys = Reflect.ownKeys;
 	var isArray = Array.isArray;
+	var SHADOW = TEST_BUILD ? "open" : "closed";
 	var attachShadow = typeof Element !== "undefined" ? Element.prototype.attachShadow : void 0;
 	var parseJson = (text) => apply(jsonParse, JSON, [text]);
 	var stringifyJson = (value) => apply(jsonStringify, JSON, [value]);
@@ -87,7 +100,7 @@
 		return `${out}}`;
 	}
 	function closedShadow(el) {
-		return attachShadow ? apply(attachShadow, el, [{ mode: "closed" }]) : el.attachShadow({ mode: "closed" });
+		return attachShadow ? apply(attachShadow, el, [{ mode: SHADOW }]) : el.attachShadow({ mode: SHADOW });
 	}
 	function isTokenShape(t) {
 		if (typeof t !== "string" || t.length !== 68) return false;
@@ -98,16 +111,9 @@
 		}
 		return true;
 	}
-	var RAW = new WeakMap();
-	function registerScoped(scoped, whole) {
-		RAW.set(scoped, whole);
-	}
-	function rawHost(host) {
-		return RAW.get(host) ?? host;
-	}
-	var PRODUCTION_ORIGIN = "https://rizzbotproject.vercel.app";
+	var PRODUCTION_ORIGIN = typeof __RBC_ORIGIN__ !== "undefined" ? __RBC_ORIGIN__ : { origin: "https://rizzbotproject.vercel.app" }.origin;
 	function isAllowedOrigin(origin) {
-		return origin === "https://rizzbotproject.vercel.app" || /^http:\/\/(localhost|127\.0\.0\.1)(:\d{2,5})?$/.test(origin);
+		return origin === PRODUCTION_ORIGIN || DEV_SERVERS && /^http:\/\/(localhost|127\.0\.0\.1)(:\d{2,5})?$/.test(origin);
 	}
 	var ORIGIN_KEY = "origin";
 	var CONNECTIONS_KEY = "connections";
@@ -169,6 +175,7 @@
 			return null;
 		}
 	}
+	var RELOAD = "RizzBot Connect was updated or turned off. Reload this page.";
 	function messageFor(status, body, origin) {
 		const own = typeof body?.error === "string" && body.error.trim() ? body.error.trim() : null;
 		if (status === 0) return `Could not reach RizzBot at ${origin}. Check your connection and try again.`;
@@ -210,11 +217,12 @@
 				return json;
 			}
 			if (r.status === 401 && token && connectionFor(host, origin)?.token === token) clearConnection(host, origin);
-			throw new ApiError(messageFor(r.status, json, origin), r.status, json);
+			throw new ApiError(r.status === 0 && r.text === "page is old" ? RELOAD : messageFor(r.status, json, origin), r.status, json);
 		}
 		return {
 			origin,
 			connected: () => connectionFor(host, origin) !== null,
+			connection: () => connectionFor(host, origin)?.connectedAt ?? null,
 			call: (method, path, body, timeoutMs = 9e4, extra) => {
 				const c = connectionFor(host, origin);
 				if (!c) return Promise.reject(new NotConnectedError());
@@ -231,7 +239,7 @@
 		error: "rizzbot-connect:error"
 	};
 	function connectUrl(origin, ua) {
-		return `${origin}/recorder/connect?app=connect&pc=${encodeURIComponent(browserLabel(ua))}`;
+		return `${origin}/recorder/connect?app=connect${IS_EXT ? "" : `&pc=${encodeURIComponent(browserLabel(ua))}`}`;
 	}
 	function isConnectPage(loc) {
 		return isAllowedOrigin(loc.origin) && /^\/recorder\/connect\/?$/.test(loc.pathname) && new URLSearchParams(loc.search).get("app") === "connect";
@@ -255,7 +263,7 @@
 			if (!d || d.type !== MSG.code || typeof d.code !== "string" || busy) return;
 			busy = true;
 			try {
-				if (origin !== "https://rizzbotproject.vercel.app" && currentOrigin(host) !== origin) throw new Error(`This is a dev server. In the Tampermonkey menu, choose Which RizzBot site, enter ${origin}, then press Connect again.`);
+				if (origin !== PRODUCTION_ORIGIN && currentOrigin(host) !== origin) throw new Error(`This is a dev server. In the Tampermonkey menu, choose Which RizzBot site, enter ${origin}, then press Connect again.`);
 				const r = await createApi(host, origin).callAnonymous("POST", "/api/recorder/redeem", { code: d.code });
 				if (!isTokenShape(r.token)) throw new Error("RizzBot did not answer. Press Connect again.");
 				const email = typeof r.email === "string" ? r.email : null;
@@ -279,12 +287,17 @@
 		set: (key, value) => _GM_setValue(key, value),
 		del: (key) => _GM_deleteValue(key),
 		request: (req) => new Promise((resolve) => {
+			const timeout = req.timeoutMs ?? 6e4;
+			setTimeout(() => resolve({
+				status: 0,
+				text: "timeout"
+			}), timeout + SILENT_MS);
 			_GM_xmlhttpRequest({
 				method: req.method,
 				url: req.url,
 				headers: req.headers ?? {},
 				...req.body !== void 0 ? { data: req.body } : {},
-				timeout: req.timeoutMs ?? 6e4,
+				timeout,
 				anonymous: true,
 				onload: (r) => resolve({
 					status: r.status,
@@ -304,9 +317,9 @@
 				})
 			});
 		}),
-		openTab: (url, opts) => {
+		openTab: (url) => {
 			_GM_openInTab(url, {
-				active: !opts?.background,
+				active: true,
 				insert: true
 			});
 		},
@@ -314,167 +327,64 @@
 		unmenu: (id) => {
 			if (typeof _GM_unregisterMenuCommand === "function" && id !== void 0 && id !== null) _GM_unregisterMenuCommand(id);
 		},
-		onChange: (key, fn) => {
-			if (typeof _GM_addValueChangeListener !== "function") return;
-			_GM_addValueChangeListener(key, (_name, _old, value, remote) => {
-				if (remote) fn(value);
-			});
-		},
 		version: _GM_info?.script?.version ?? "dev"
 	};
-	var FOLLOW_KEYS = {
-		on: "followChats",
-		target: "followTarget",
-		leader: "followLeader",
-		opened: "followOpenedAt"
-	};
-	var followTiming = {
-		beatMs: 4e3,
-		staleMs: 12e3,
-		freshMs: 15e3,
-		openCooldownMs: 15e3,
-		ackMs: 400
-	};
-	var FOLLOW_MSG = {
-		navigate: "rizzbot-connect:navigate",
-		navigated: "rizzbot-connect:navigated"
-	};
-	function followEnabled(host) {
-		return rawHost(host).get(FOLLOW_KEYS.on, false) === true;
+	var ASK = "rizzbot-connect:here?";
+	var YES = "rizzbot-connect:here";
+	function anotherIsHere(win) {
+		let there = false;
+		const heard = () => {
+			there = true;
+		};
+		win.addEventListener(YES, heard);
+		win.dispatchEvent(new win.Event(ASK));
+		win.removeEventListener(YES, heard);
+		if (there) return true;
+		win.addEventListener(ASK, () => {
+			win.dispatchEvent(new win.Event(YES));
+		});
+		return false;
 	}
-	function setFollow(host, on) {
-		rawHost(host).set(FOLLOW_KEYS.on, on);
-	}
-	function isFollowUrl(url, origin) {
-		let u;
-		try {
-			u = new URL(url);
-		} catch {
-			return false;
+	var HostScopeError = class extends Error {
+		constructor(message) {
+			super(message);
+			this.name = "HostScopeError";
 		}
-		return u.origin === origin && isAllowedOrigin(origin) && /^\/chats\/[^/]+$/.test(u.pathname) && (u.search === "" || u.search === "?review=tinder") && u.hash === "";
-	}
-	function leaderOf(host) {
-		const l = rawHost(host).get(FOLLOW_KEYS.leader, null);
-		return l && typeof l.id === "string" && typeof l.at === "number" ? l : null;
-	}
-	function alive(l, now) {
-		return !!l && now - l.at < followTiming.staleMs;
-	}
-	function followChat(host, url, now = Date.now()) {
-		if (!followEnabled(host)) return "off";
-		const raw = rawHost(host);
-		if (!isFollowUrl(url, currentOrigin(host))) return "refused";
-		raw.set(FOLLOW_KEYS.target, {
-			url,
-			at: now
-		});
-		if (alive(leaderOf(host), now)) return "moved";
-		const opened = raw.get(FOLLOW_KEYS.opened, 0);
-		if (typeof opened === "number" && now - opened < followTiming.openCooldownMs) return "moved";
-		raw.set(FOLLOW_KEYS.opened, now);
-		host.openTab(url, { background: true });
-		return "opened";
-	}
-	function installFollowMenu(host, alert, onToggle = () => {}) {
-		let id;
-		const draw = () => {
-			if (id !== void 0) host.unmenu(id);
-			id = host.menu(`RizzBot tab follows the chat I open: ${followEnabled(host) ? "on" : "off"}`, () => {
-				const on = !followEnabled(host);
-				setFollow(host, on);
-				draw();
-				onToggle(on);
-				alert(on ? "On. Open a chat on Tinder and a RizzBot tab moves to her page (girls already in RizzBot). Keep one RizzBot tab open, ideally in its own window beside Tinder; if none is open, one opens behind your tab." : "Off. RizzBot tabs stay where they are.");
-			});
+	};
+	function scopeHost(host, prefix) {
+		const check = (key) => {
+			if (typeof key !== "string" || !key.startsWith(prefix)) throw new HostScopeError(`storage key "${String(key)}" must start with "${prefix}"`);
 		};
-		draw();
-	}
-	function runFollower(host, win, clock = () => Date.now()) {
-		const origin = win.location.origin;
-		const noop = {
-			start() {},
-			stop() {}
+		const scoped = {
+			get: (key, fallback) => (check(key), host.get(key, fallback)),
+			set: (key, value) => (check(key), host.set(key, value)),
+			del: (key) => (check(key), host.del(key)),
+			request: (req) => {
+				let origin = "";
+				try {
+					origin = new URL(req.url).origin;
+				} catch {}
+				if (!isAllowedOrigin(origin)) return Promise.reject(new HostScopeError(`a site may only send to RizzBot, not ${req.url.slice(0, 80)}`));
+				return host.request(req);
+			},
+			openTab: (url) => host.openTab(url),
+			menu: (label, fn) => host.menu(label, fn),
+			unmenu: (id) => host.unmenu(id),
+			version: host.version
 		};
-		if (!isAllowedOrigin(origin) || origin !== currentOrigin(host)) return noop;
-		const raw = rawHost(host);
-		const me = Math.random().toString(36).slice(2) + clock().toString(36);
-		let timer = null;
-		let seq = 0;
-		const claim = () => raw.set(FOLLOW_KEYS.leader, {
-			id: me,
-			at: clock()
-		});
-		const leading = () => leaderOf(host)?.id === me;
-		const go = (t) => {
-			if (!followEnabled(host) || !leading()) return;
-			const target = t;
-			if (!target || typeof target.url !== "string" || typeof target.at !== "number") return;
-			if (clock() - target.at > followTiming.freshMs) return;
-			if (!isFollowUrl(target.url, origin)) return;
-			const u = new URL(target.url);
-			if (win.location.pathname + win.location.search === u.pathname + u.search) return;
-			const id = `${me}-${++seq}`;
-			let done = false;
-			const onMsg = (e) => {
-				const d = e.data;
-				if (e.source === win && e.origin === origin && d?.type === FOLLOW_MSG.navigated && d.id === id) done = true;
-			};
-			win.addEventListener("message", onMsg);
-			win.postMessage({
-				type: FOLLOW_MSG.navigate,
-				path: u.pathname + u.search,
-				id
-			}, origin);
-			win.setTimeout(() => {
-				win.removeEventListener("message", onMsg);
-				if (!done) win.location.assign(target.url);
-			}, followTiming.ackMs);
-		};
-		const start = () => {
-			if (timer !== null) return;
-			if (!alive(leaderOf(host), clock()) || win.document.visibilityState === "visible") claim();
-			go(raw.get(FOLLOW_KEYS.target, null));
-			timer = win.setInterval(() => {
-				if (leading()) claim();
-				else if (!alive(leaderOf(host), clock())) {
-					claim();
-					go(raw.get(FOLLOW_KEYS.target, null));
-				}
-			}, followTiming.beatMs);
-		};
-		const stop = () => {
-			if (timer !== null) win.clearInterval(timer);
-			timer = null;
-			if (leading()) raw.del(FOLLOW_KEYS.leader);
-		};
-		const onFocus = () => {
-			if (timer !== null) claim();
-		};
-		raw.onChange(FOLLOW_KEYS.target, go);
-		raw.onChange(FOLLOW_KEYS.on, (v) => v === true ? start() : stop());
-		win.addEventListener("focus", onFocus);
-		win.document.addEventListener("visibilitychange", () => {
-			if (win.document.visibilityState === "visible") onFocus();
-		});
-		win.addEventListener("pagehide", () => {
-			if (leading()) raw.del(FOLLOW_KEYS.leader);
-		});
-		if (followEnabled(host)) start();
-		return {
-			start,
-			stop
-		};
+		registerScoped(scoped, host);
+		return scoped;
 	}
 	var site_default$2 = {
 		id: "gmessages",
 		name: "Google Messages",
 		matches: ["https://messages.google.com/web/*"],
 		description: "Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own.",
+		extension: true,
 		storage: "gm.",
 		network: [],
 		requests: "none",
-		presses: ["send.ts"],
+		presses: ["presses.ts", "send.ts"],
 		testUrls: ["https://messages.google.com/web/conversations/aB3dE5fG7hJ9kL1mN2pQ"]
 	};
 	var site_default$1 = {
@@ -482,6 +392,7 @@
 		name: "Instagram",
 		matches: ["https://www.instagram.com/*"],
 		description: "Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you.",
+		extension: true,
 		storage: "ig.",
 		network: ["client.ts", "hook.ts"],
 		presses: [
@@ -495,6 +406,7 @@
 		name: "Tinder",
 		matches: ["https://tinder.com/*"],
 		description: "Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.",
+		extension: true,
 		storage: "tinder.",
 		network: ["hook.ts"],
 		requests: "none",
@@ -551,10 +463,11 @@
 			app: app === "imessage" || app === "gmessages" ? app : null
 		};
 	}
-	var PHONE = /Android|iPhone|iPad|iPod/i;
-	function textPress(m, words, agent) {
-		const app = /Android/i.test(agent) ? "gmessages" : /iPhone|iPad|iPod/i.test(agent) ? "imessage" : m.app ?? "imessage";
-		if (app === "gmessages" && !PHONE.test(agent)) return {
+	function textPress(m, words, agent, finger = false) {
+		const android = /Android/i.test(agent) || finger && /Linux/i.test(agent);
+		const apple = /iPhone|iPad|iPod/i.test(agent) || finger && /Macintosh/i.test(agent);
+		const app = android ? "gmessages" : apple ? "imessage" : m.app ?? "imessage";
+		if (app === "gmessages" && !android) return {
 			app,
 			href: "https://messages.google.com/web/conversations/new",
 			tab: true,
@@ -2154,7 +2067,12 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		return copied ? "Her number is copied. Paste it there: her drafts wait in that chat." : `Her number is ${number}. Type it there: her drafts wait in that chat.`;
 	}
 	async function moveChat(api, slug, app) {
-		await api.call("POST", `/api/girls/${encodeURIComponent(slug)}/chat-app`, { platform: app }, 3e4);
+		try {
+			await api.call("POST", `/api/girls/${encodeURIComponent(slug)}/chat-app`, { platform: app }, 3e4);
+		} catch (e) {
+			if (!(e instanceof ApiError) || e.status >= 400 && e.status < 429) throw e;
+			throw new ApiError(`${e.status ? "RizzBot had a problem, so it" : e.message === "RizzBot Connect was updated or turned off. Reload this page." ? `${RELOAD} RizzBot` : "RizzBot could not be reached, so it"} may not know that you text her now. You can set her chat's app on her page.`, e.status, null);
+		}
 	}
 	async function stayHere(api, slug, setId, app) {
 		await api.call("POST", `/api/girls/${encodeURIComponent(slug)}/chat-app`, {
@@ -2162,6 +2080,46 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			platform: app
 		}, 3e4);
 	}
+	async function stillOwed(api, who, setId, app) {
+		const now = await fetchDrafts(api, who).catch(() => null);
+		if (now?.drafts?.id === setId && !now.drafts.move) return false;
+		return !now || app === void 0 || now.app === app;
+	}
+	var moveTiming = { backMs: 2e3 };
+	var Moves = class {
+		doc;
+		win;
+		last = Promise.resolve();
+		constructor(doc, win) {
+			this.doc = doc;
+			this.win = win;
+		}
+		tell(call, owed) {
+			const told = this.last.then(() => this.surely(call, owed));
+			this.last = told.catch(() => {});
+			return told;
+		}
+		async surely(call, owed) {
+			const hidden = () => this.doc.visibilityState === "hidden";
+			let left = hidden();
+			let back = () => {};
+			const again = new Promise((r) => back = r).then(() => new Promise((r) => this.win.setTimeout(() => r(false), moveTiming.backMs)));
+			const look = () => {
+				if (hidden()) left = true;
+				else if (left) back();
+			};
+			this.doc.addEventListener("visibilitychange", look);
+			try {
+				if (await Promise.race([call().then(() => true), again])) return;
+			} catch (e) {
+				if (!left || !(e instanceof ApiError && e.status === 0)) throw e;
+				await again;
+			} finally {
+				this.doc.removeEventListener("visibilitychange", look);
+			}
+			if (await owed()) await call();
+		}
+	};
 	function staleSets(host, key, kept = 60) {
 		const all = () => {
 			const v = host.get(key, {});
@@ -2302,7 +2260,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		}
 		refresh(key, who, force = false) {
 			const api = this.api();
-			if (!api.connected()) return;
+			if (!api.connected()) return this.answerLooks(key, Infinity, null);
 			if (this.inFlight.has(key)) {
 				if (force) this.queued.set(key, who);
 				return;
@@ -2377,7 +2335,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		}
 	};
 	var quietTiming = {
-		quietMs: 6e4,
+		quietMs: 3e4,
 		slackMs: 3e3,
 		againMs: [1e4, 3e4],
 		soonMs: 1e3
@@ -2909,7 +2867,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		const content = parts?.content ?? null;
 		const ours = Array.from(doc.querySelectorAll(ROOM));
 		const boxIn = !!parts && Array.from(parts.compose.children).some((c) => c.localName === OURS$1);
-		const need = parts && content && boxIn ? Math.max(0, Math.round(parts.compose.offsetHeight - padOf(win, content) + 20)) : 0;
+		const need = parts && content && boxIn ? Math.max(0, Math.round(parts.compose.offsetHeight - padOf(win, content) + 28)) : 0;
 		for (const r of ours) if (r.parentElement !== content || !need) r.remove();
 		if (!content || !need || !parts) return;
 		const stick = atFoot$1(parts.scroller);
@@ -2925,11 +2883,11 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		if (stick && parts.scroller) toFoot$1(win, parts.scroller);
 	}
 	function boxRoomOf(parts) {
-		if (!parts) return "8px 30px 6px";
+		if (!parts) return "0 30px";
 		const w = parts.compose.clientWidth;
 		const left = Math.max(0, Math.round(parts.row.offsetLeft));
 		const right = Math.max(0, Math.round(w - left - parts.row.offsetWidth));
-		return w > 0 && parts.row.offsetWidth > 0 ? `8px ${right}px 6px ${left}px` : "8px 30px 6px";
+		return w > 0 && parts.row.offsetWidth > 0 ? `0 ${right}px 0 ${left}px` : "0 30px";
 	}
 	function cardRoomOf(parts) {
 		const flat = "8px 20px 8px";
@@ -3225,7 +3183,8 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				sending: null,
 				working: s.drafting ? stage ?? "Writing your drafts" : null,
 				stopping,
-				full
+				full,
+				staying: !!s.staying
 			},
 			box
 		};
@@ -3365,6 +3324,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 	}
 	var inchatTiming = {
 		clockMs: 400,
+		behindAgainMs: 1500,
 		footMs: 1500,
 		footKnownMs: 4e3,
 		enterGraceMs: 1500
@@ -3478,12 +3438,16 @@ svg { width: 16px; height: 16px; flex: none; display: block; }
 .dot::before { content: ""; box-sizing: border-box; width: 20px; height: 20px; border-radius: 50%; border: 2px solid hsl(240 5% 46%); transition: border-color .15s; }
 .dot:hover::before { border-color: hsl(240 6% 66%); }
 .dot[aria-checked="true"]::before { border: 6px solid hsl(160 84% 39%); }
+.pick { cursor: pointer; }
 .go { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; margin: 4px 2px 0; padding: 0 14px; border-radius: 12px; background: hsl(160 84% 39%); color: hsl(164 86% 8%); font-size: 15px; font-weight: 700; text-decoration: none; transition: background .15s; }
 .go:hover { background: hsl(160 84% 43%); }
 .go:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .go span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stay { position: relative; align-self: flex-end; border: 0; background: none; border-radius: 8px; padding: 9px 8px 7px; font-size: 12.5px; color: hsl(240 6% 66%); transition: color .15s; }
+.stay { position: relative; align-self: flex-end; display: flex; align-items: center; gap: 6px; border: 0; background: none; border-radius: 8px; padding: 9px 8px 7px; font-size: 12.5px; color: hsl(240 6% 66%); transition: color .15s; }
 .stay:hover { color: hsl(220 14% 93%); }
+/* (its spinner comes in at the left: the words stay where they are) */
+.stay[disabled], .stay[disabled]:hover { cursor: default; color: hsl(240 6% 66%); }
+.stay .spin { width: 12px; height: 12px; }
 .sign { position: relative; width: 0; min-width: 100%; margin: 0; padding: 4px 6px 2px; text-align: right; font-size: 12.5px; color: hsl(240 6% 66%); }
 .seat { width: 28px; height: 32px; display: grid; place-items: center; border-radius: 8px; border: 0; background: none; color: hsl(240 6% 66% / .5); padding: 0; flex: none; cursor: default; }
 button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05); color: hsl(220 14% 93%); }
@@ -3670,12 +3634,14 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .sug[disabled] { opacity: .5; pointer-events: none; }
 .sug .up svg { margin-left: -3px; }
 `;
-	var HINT_ROOM = {
-		empty: 440,
-		sending: 540
-	};
+	var SENDING_ROOM = 540;
+	var FIELD_GAP = 10;
+	var FIELD_ROOM = 24;
+	var KEPT = "data-rizzbot-connect-own";
+	var BEHIND_TRIES = 6;
 	var JUST_OPENED_MS = 2e3;
 	var NOTE_MS = 7e3;
+	var DRAG_PX = 5;
 	var QUICK_PUTBACKS = 3;
 	var InChat = class {
 		doc;
@@ -3716,6 +3682,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		boxErr = null;
 		wasCard = false;
 		wasBox = false;
+		behind = null;
+		fieldSeen = null;
+		sizes = null;
 		watching = false;
 		typing = false;
 		boxRoot = null;
@@ -3920,6 +3889,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			this.match = match;
 			this.hasMessages = hasMessages;
 			this.cardError = errors.card ?? null;
+			if (errors.box && errors.box !== this.boxError) this.note = null;
 			this.boxError = errors.box ?? null;
 			this.draw();
 		}
@@ -4081,7 +4051,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const texts = !v.sending && d.move?.to === "text" && this.on.onText ? this.pickedLine(d) : null;
 			if (d.move?.to === "other" && this.on.onText) card.append(this.el("p", "sign", "These are for the other app she gave you."));
 			d.lines.forEach((line) => card.append(this.row(d, line, v.sending, pending, texts)));
-			if (texts) card.append(...this.textFoot(d, texts));
+			if (texts) card.append(...this.textFoot(d, texts, !!v.staying));
 			const side = v.sending ? `${v.sending.typed ? "typing" : "sending"} ${Math.min(v.sending.done + 1, v.sending.of)} of ${v.sending.of}` : v.working ? v.working : pending && !d.lines.every((l) => l.grade) ? "grading" : null;
 			const sideEl = () => {
 				const s = this.el("span", "side");
@@ -4187,8 +4157,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		pickedLine(d) {
 			return this.picked?.set === d.id && d.lines.find((l) => l.index === this.picked.line) || d.lines[0];
 		}
-		textFoot(d, line) {
-			const press = textPress(d.move, line.text, this.win.navigator.userAgent);
+		textFoot(d, line, staying) {
+			const press = textPress(d.move, line.text, this.win.navigator.userAgent, this.phoneKeys());
 			const go = this.el("a", "go");
 			go.href = press.href;
 			if (press.tab) {
@@ -4198,15 +4168,18 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			go.append(this.icon("text"), this.el("span", void 0, `Text ${d.move.name}`));
 			go.addEventListener("click", () => this.on.onText?.(d.id, press));
 			const stay = this.button("stay", `still on ${this.page.name}`, () => this.on.onStay?.(d.id));
-			stay.textContent = `Still on ${this.page.name}`;
+			if (staying) stay.append(this.spinner());
+			stay.disabled = staying;
+			stay.append(this.el("span", void 0, `Still on ${this.page.name}`));
 			return [go, stay];
 		}
 		row(d, line, sending, pending, texts) {
 			const busy = sending?.line === line.index;
 			const row = this.el("div", `rowd${sending && !busy ? " dim" : ""}`);
 			const ctl = this.el("span", "ctl");
+			const bubs = this.el("div", "bubs");
 			if (texts) {
-				const dot = this.button("dot", line === texts ? "this line goes out as a text" : "text her this line", () => {
+				const pick = () => {
 					const at = dot.getRootNode().activeElement === dot;
 					this.picked = {
 						set: d.id,
@@ -4214,7 +4187,19 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					};
 					this.draw();
 					if (at) this.cardWrap.querySelector(".dot[aria-checked=\"true\"]")?.focus({ preventScroll: true });
-				});
+				};
+				const dot = this.button("dot", line === texts ? "this line goes out as a text" : "text her this line", pick);
+				if (line !== texts) {
+					bubs.classList.add("pick");
+					let from = null;
+					bubs.addEventListener("pointerdown", (e) => from = e.pointerType === "mouse" ? {
+						x: e.clientX,
+						y: e.clientY
+					} : null);
+					bubs.addEventListener("click", (e) => {
+						if (!from || Math.hypot(e.clientX - from.x, e.clientY - from.y) < DRAG_PX) pick();
+					});
+				}
 				dot.setAttribute("role", "radio");
 				dot.setAttribute("aria-checked", String(line === texts));
 				ctl.append(dot);
@@ -4225,7 +4210,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				if (sending) plane.disabled = true;
 				ctl.append(plane);
 			}
-			const bubs = this.el("div", "bubs");
 			bubs.append(...bubblesOf(line.text).map((b, j) => this.el("div", `bub${busy && j < sending.done ? " gone" : ""}`, b)));
 			row.append(ctl, bubs);
 			if (line.grade) {
@@ -4448,9 +4432,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (!ta) return;
 			const { card } = this.view;
 			const sending = card.kind === "drafts" ? card.sending : null;
-			const short = this.boxWidth > 0 && this.boxWidth < (sending ? HINT_ROOM.sending : HINT_ROOM.empty);
+			const short = this.boxWidth > 0 && this.boxWidth < SENDING_ROOM;
 			const way = sending?.typed ? "Typing" : "Sending";
-			const words = sending ? short ? `${way}. Stay in this chat.` : `${way} to her on ${this.page.name}. Stay in this chat until it is sent.` : this.page.boxHint ?? (short ? "Ask anything, or tweak a line" : `to RizzBot: ask anything, tweak a line, or press ${pressWord(card.kind)}`);
+			const words = sending ? short ? `${way}. Stay in this chat.` : `${way} to her on ${this.page.name}. Stay in this chat until it is sent.` : this.page.boxHint ?? "Ask anything, or tweak a line";
 			if (ta.placeholder !== words) ta.placeholder = words;
 		}
 		face() {
@@ -4492,10 +4476,11 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (this.reimportItem && this.reimportItem.disabled !== this.view.box.reimportWaits) this.reimportItem.disabled = this.view.box.reimportWaits;
 			if (this.on.onRelink && (this.view.box.relink ?? null) !== this.relinkFor) this.drawMenu();
 			const err = this.boxErr;
-			const line = this.boxError ?? this.note;
+			const line = this.note ?? this.boxError;
 			if (!err || err.hidden === !line && err.textContent === (line ?? "")) return false;
 			err.hidden = !line;
 			err.textContent = line ?? "";
+			this.runBehind(this.page.spot());
 			return true;
 		}
 		place() {
@@ -4505,6 +4490,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				this.cardOn = false;
 				if (parts) this.cardHeight = 0;
 				if (this.boxHost.isConnected) this.boxHost.remove();
+				this.runBehind(null);
 				this.wasCard = false;
 				this.wasBox = false;
 				this.typing = false;
@@ -4539,6 +4525,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					this.boxFor = parts.id;
 					if (typeof this.page.boxRoom === "function") this.dress();
 					parts.row.before(this.boxHost);
+					this.seat(parts);
 					moved = true;
 					pull = true;
 					this.grow();
@@ -4588,6 +4575,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				this.cardOn = false;
 				this.footFor = null;
 			}
+			if (this.runBehind(parts)) pull = true;
 			this.settle();
 			if (moved) this.paint();
 			if (moved && this.cardHost.isConnected) this.entranceOver();
@@ -4596,6 +4584,160 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			this.wasBox = this.boxHost.isConnected;
 		}
 		telling = false;
+		solid(n) {
+			return !/^(transparent|rgba\(.*, 0\)|)$/.test(this.win.getComputedStyle(n).backgroundColor);
+		}
+		siteField(parts) {
+			const row = parts.row;
+			const radius = (n) => Number.parseFloat(this.win.getComputedStyle(n).borderTopLeftRadius) || 0;
+			if (!this.fieldSeen?.isConnected || !row.contains(this.fieldSeen)) {
+				this.fieldSeen = null;
+				let n = parts.field;
+				while (n && n !== row && !this.solid(n)) n = n.parentElement;
+				if (n && n !== row && radius(n) >= 8) {
+					for (let e = n.parentElement, i = 0; e && e !== row && i < 3; e = e.parentElement, i++) if (radius(e) >= 8 && Number.parseFloat(this.win.getComputedStyle(e).borderTopWidth) > 0) n = e;
+					this.fieldSeen = n;
+				} else {
+					const f = parts.field.getBoundingClientRect();
+					const under = (e) => {
+						const r = e.getBoundingClientRect();
+						return r.height > 0 && r.top <= f.top + 1 && r.bottom >= f.bottom - 1 && r.left <= f.left + 1 && r.right >= f.right - 1;
+					};
+					this.fieldSeen = Array.from(row.querySelectorAll("div")).slice(0, 40).find((e) => !e.contains(parts.field) && radius(e) >= 8 && this.solid(e) && under(e)) ?? null;
+				}
+			}
+			if (!this.fieldSeen) return {
+				over: 0,
+				round: 0
+			};
+			const at = this.fieldSeen.getBoundingClientRect();
+			const over = at.top - row.getBoundingClientRect().top;
+			return over < 0 || over > FIELD_ROOM ? {
+				over: 0,
+				round: 0
+			} : {
+				over,
+				round: Math.min(radius(this.fieldSeen), at.height / 2)
+			};
+		}
+		seat(parts) {
+			if (!parts || this.page.boxRoom === void 0 || !this.boxHost.isConnected) return;
+			const margin = `${Math.round(FIELD_GAP - this.siteField(parts).over)}px`;
+			if (this.boxHost.style.marginBottom !== margin) this.boxHost.style.marginBottom = margin;
+		}
+		runBehind(parts, measure = false) {
+			const gap = this.page.restGap;
+			const el = gap !== void 0 && this.boxHost.isConnected ? parts?.scroller ?? null : null;
+			const old = this.behind;
+			if (old && (old.el !== el || old.row !== parts?.row)) {
+				this.giveBack();
+				this.sizes?.unobserve(old.row);
+				this.behind = null;
+			}
+			if (!el || !parts || gap === void 0) return false;
+			const first = !this.behind;
+			if (!this.behind) {
+				this.giveBack();
+				this.behind = {
+					el,
+					row: parts.row,
+					room: Number.parseFloat(this.win.getComputedStyle(el).paddingBottom) || 0,
+					deep: 0,
+					by: null,
+					margin: 0,
+					round: false,
+					tries: 0,
+					next: 0
+				};
+				this.sizes?.observe(parts.row);
+			}
+			const u = this.behind;
+			const { padding, margin } = {
+				padding: el.style.paddingBottom,
+				margin: u.by?.style.marginBottom
+			};
+			if (first || measure) {
+				const field = this.siteField(parts);
+				u.deep = Math.round(this.boxHost.offsetHeight + (Number.parseFloat(this.boxHost.style.marginBottom) || 0) + (field.round ? field.over + field.round : 0));
+				if (!u.by && u.deep > 0) this.findDepth(parts, u.deep);
+				if (u.by) this.openGrounds(u.el, field.round ? this.fieldSeen.parentElement : null);
+			}
+			const deep = u.by && this.boxErr?.hidden !== false ? u.deep : 0;
+			if (u.by) this.lend(u.by, "margin-bottom", `${u.margin - deep}px`);
+			this.lend(el, "padding-bottom", `${u.room + gap + deep}px`);
+			return el.style.paddingBottom !== padding || u.by?.style.marginBottom !== margin;
+		}
+		openGrounds(el, from) {
+			const over = new Set();
+			for (let n = this.boxHost.parentElement; n && !n.contains(el); n = n.parentElement) over.add(n);
+			for (let n = from; n && !n.contains(el) && !n.contains(this.boxHost); n = n.parentElement) over.add(n);
+			for (const n of over) {
+				if (this.solid(n)) this.lend(n, "background-color", "transparent");
+				if (this.win.getComputedStyle(n).backgroundImage.includes("(")) this.lend(n, "background-image", "none");
+			}
+			if (!from && this.behind.round) this.giveBack(this.behind.row);
+			this.behind.round = !!from;
+		}
+		findDepth(parts, deep) {
+			const u = this.behind;
+			const now = this.win.performance.now();
+			if (u.tries >= BEHIND_TRIES || now < u.next || !parts.row.getBoundingClientRect().height) return;
+			const round = [];
+			for (let n = u.el; n && !n.contains(this.boxHost); n = n.parentElement) round.push(n);
+			for (const by of round) {
+				const height = u.el.offsetHeight;
+				const field = parts.row.getBoundingClientRect().bottom;
+				const margin = Number.parseFloat(this.win.getComputedStyle(by).marginBottom) || 0;
+				for (const n of round.slice(1)) {
+					const s = this.win.getComputedStyle(n);
+					if (s.overflowY !== "visible") {
+						this.lend(n, "min-height", "0px");
+						this.lend(n, "overflow", "visible");
+					}
+					if (/paint|content|strict/.test(s.contain)) this.lend(n, "contain", "none");
+					if (s.clipPath && s.clipPath !== "none") this.lend(n, "clip-path", "none");
+				}
+				this.lend(by, "margin-bottom", `${margin - deep}px`);
+				if (Math.abs(u.el.offsetHeight - height - deep) <= 1 && Math.abs(parts.row.getBoundingClientRect().bottom - field) <= 1) return void Object.assign(u, {
+					by,
+					margin
+				});
+				this.giveBack();
+			}
+			u.tries++;
+			u.next = now + inchatTiming.behindAgainMs * u.tries;
+		}
+		lend(el, property, value) {
+			const kept = this.kept(el);
+			if (!(property in kept)) el.setAttribute(KEPT, JSON.stringify({
+				...kept,
+				[property]: el.style.getPropertyValue(property)
+			}));
+			if (el.style.getPropertyValue(property) !== value) el.style.setProperty(property, value);
+		}
+		kept(el) {
+			try {
+				return JSON.parse(el.getAttribute(KEPT) || "{}");
+			} catch {
+				return {};
+			}
+		}
+		giveBack(within) {
+			const lent = within ? [within, ...Array.from(within.querySelectorAll(`[${KEPT}]`))] : Array.from(this.doc.querySelectorAll(`[${KEPT}]`));
+			for (const el of lent) {
+				for (const [property, own] of Object.entries(this.kept(el))) {
+					el.style.removeProperty(property);
+					if (own) el.style.setProperty(property, own);
+				}
+				el.removeAttribute(KEPT);
+			}
+		}
+		measured() {
+			const parts = this.page.spot();
+			const stick = this.page.atFoot(parts?.scroller ?? null);
+			this.seat(parts);
+			if (this.runBehind(parts, true) && stick && parts?.scroller) this.toFoot(parts.scroller);
+		}
 		entranceOver() {
 			const block = this.cardWrap.querySelector(".block.enter");
 			if (block) this.win.setTimeout(() => block.classList.remove("enter"), 420);
@@ -4664,9 +4806,14 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				if (this.boxHost.isConnected) measured.push(this.page.boxRoom);
 				if (measured.some((m) => typeof m === "function")) this.dress();
 				else if (this.cardHost.isConnected || this.boxHost.isConnected) this.paint();
+				if (this.boxHost.isConnected) this.measured();
 			}, inchatTiming.clockMs);
 			const Sizes = this.win.ResizeObserver;
 			if (Sizes) new Sizes(() => this.settle()).observe(this.cardHost);
+			if (Sizes) {
+				this.sizes = new Sizes(() => this.measured());
+				this.sizes.observe(this.boxHost);
+			}
 			if (Sizes && this.cbox) {
 				const box = this.cbox;
 				new Sizes(() => {
@@ -4687,15 +4834,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		const m = Math.floor(seconds / 60);
 		return seconds % 60 ? `Worked for ${m}m ${seconds % 60}s` : `Worked for ${m}m`;
 	}
-	var sendTiming$2 = {
-		typeMs: 800,
-		confirmMs: 1e4,
-		gapMs: 150,
-		settleMs: 6e3,
-		clearMs: 1e3,
-		pollMs: 40
-	};
-	var sleep$2 = (win, ms) => new Promise((r) => win.setTimeout(r, ms));
 	var ours = new WeakSet();
 	var hooked = new WeakSet();
 	function asReal(e) {
@@ -4737,7 +4875,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			configurable: true
 		});
 	}
-	function press(win, button) {
+	function pressSend(win, button) {
 		const e = new win.MouseEvent("click", {
 			bubbles: true,
 			cancelable: true,
@@ -4747,6 +4885,15 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		ours.add(e);
 		button.dispatchEvent(e);
 	}
+	var sendTiming$2 = {
+		typeMs: 800,
+		confirmMs: 1e4,
+		gapMs: 150,
+		settleMs: 6e3,
+		clearMs: 1e3,
+		pollMs: 40
+	};
+	var sleep$2 = (win, ms) => new Promise((r) => win.setTimeout(r, ms));
 	async function until$3(win, test, ms) {
 		const t0 = win.performance.now();
 		for (;;) {
@@ -4790,7 +4937,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		typed(win, field, text, "insertText");
 		return false;
 	}
-	function emptyField$1(win, field) {
+	function emptyField(win, field) {
 		field.textContent = "";
 		typed(win, field, null, "deleteContentBackward");
 	}
@@ -4832,7 +4979,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const now = fieldText$1(field);
 			if (!now) return true;
 			if (!same$2(now, text) && !(keyed && plain$1(text).startsWith(plain$1(now)))) return false;
-			emptyField$1(win, field);
+			emptyField(win, field);
 			return until$3(win, () => !field.isConnected || fieldText$1(field) === "", sendTiming$2.clearMs);
 		};
 		const stillThere = " The words are still in the message field: delete them yourself.";
@@ -4931,7 +5078,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				const out = await takeBack(text);
 				return stopped(`The chat changed while the message was being typed. ${went(i)}${out ? "" : stillThere}`);
 			}
-			press(win, send);
+			pressSend(win, send);
 			onStep({
 				n: i + 1,
 				of,
@@ -5014,7 +5161,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		});
 		const boxText = new Map();
 		let boxOf = openConv();
-		let followed = null;
 		const paces = () => {
 			const v = host.get(PACES_KEY$1, {});
 			return v && typeof v === "object" ? v : {};
@@ -5138,8 +5284,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				if (b) {
 					if (b.synced !== null && !!answer && answer !== b.had && asked !== null && asked > b.synced || Date.now() - b.since > behindTiming$2.maxMs) behind.delete(open);
 				}
-				const slug = answer?.girl?.slug ?? linked.girl.slug;
-				if (offer.kind === "in" && followed !== open && deps.settled(open) && followChat(host, girlUrl$2(createApi(host).origin, slug)) !== "off") followed = open;
 			}
 			const mine = sending && sending.conv === open ? sending : null;
 			const note = open ? cardError.get(open) : void 0;
@@ -5328,7 +5472,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		function chatChanged() {
 			if (win.location.href === seenHref) return;
 			seenHref = win.location.href;
-			followed = null;
 			const now = openConv();
 			if (boxOf) {
 				const kept = inchat.boxText();
@@ -7779,7 +7922,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			case "update_connect": return {
 				dot: "red",
 				title: "Update RizzBot Connect",
-				lines: ["Tampermonkey, Utilities, Check for userscript updates, then sync again"],
+				lines: [`${HOW_TO_UPDATE}, then sync again`],
 				link: null,
 				resync: false
 			};
@@ -7797,7 +7940,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		if (s.auto?.kind === "update") return {
 			label: "Update RizzBot Connect",
 			act: "none",
-			title: "Tampermonkey, Utilities, Check for userscript updates"
+			title: HOW_TO_UPDATE
 		};
 		if (s.syncing) return {
 			label: "Syncing",
@@ -8001,8 +8144,15 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			grew: (scroller, delta) => grewAtFoot(win, scroller, delta),
 			bubbleFont: () => (font ??= bubbleFont(win, chatParts$1(doc, win)?.log ?? null)) ?? "15px/20px \"Segoe UI Historic\", \"Segoe UI\", Helvetica, Arial, sans-serif",
 			cardRoom: "10px 16px 6px",
-			boxRoom: "10px 16px 4px"
+			restGap: 10,
+			boxRoom: "0 16px"
 		};
+	}
+	var EMPTY = "{\"root\":{\"children\":[{\"children\":[],\"direction\":null,\"format\":\"\",\"indent\":0,\"type\":\"paragraph\",\"version\":1}],\"direction\":null,\"format\":\"\",\"indent\":0,\"type\":\"root\",\"version\":1}}";
+	function emptyEditor(field) {
+		const editor = field.__lexicalEditor;
+		if (!editor) return;
+		editor.setEditorState(editor.parseEditorState(EMPTY));
 	}
 	var sendTiming$1 = {
 		caretMs: 80,
@@ -8052,12 +8202,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		doc.execCommand("insertText", false, text);
 		return true;
 	}
-	var EMPTY = "{\"root\":{\"children\":[{\"children\":[],\"direction\":null,\"format\":\"\",\"indent\":0,\"type\":\"paragraph\",\"version\":1}],\"direction\":null,\"format\":\"\",\"indent\":0,\"type\":\"root\",\"version\":1}}";
-	function emptyField(field) {
-		const editor = field.__lexicalEditor;
-		if (!editor) return;
-		editor.setEditorState(editor.parseEditorState(EMPTY));
-	}
 	var ZERO_WIDTH = new RegExp(String.fromCharCode(8203), "g");
 	var plain = (s) => s.normalize("NFC").replace(ZERO_WIDTH, "").replace(/\s+/g, " ").trim();
 	var same$1 = (a, b) => plain(a) === plain(b);
@@ -8094,7 +8238,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (!now) return true;
 			if (!same$1(now, text) && !(keyed && plain(text).startsWith(plain(now)))) return false;
 			try {
-				emptyField(first.field);
+				emptyEditor(first.field);
 			} catch {}
 			return until$2(win, () => !first.field.isConnected || fieldText(first.field) === "", sendTiming$1.clearMs);
 		};
@@ -8269,6 +8413,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		const saved = new Map();
 		const starting = new Set();
 		const stopping = new Map();
+		const staying = new Set();
 		const cardError = new Map();
 		const boxError = new Map();
 		const pressFull = new Map();
@@ -8280,7 +8425,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		});
 		const boxText = new Map();
 		let boxOf = openThread();
-		let followed = null;
 		const paces = () => {
 			const v = host.get(PACES_KEY, {});
 			return v && typeof v === "object" ? v : {};
@@ -8431,8 +8575,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				if (b) {
 					if (b.synced !== null && !!answer && answer !== b.had && asked !== null && asked > b.synced || Date.now() - b.since > behindTiming$1.maxMs) behind.delete(open);
 				}
-				const slug = answer?.girl?.slug ?? girl.slug;
-				if (slug && o.kind === "in" && followed !== open && deps.settled(open) && followChat(host, girlUrl$1(createApi(host).origin, slug)) !== "off") followed = open;
 			}
 			const mine = sending && sending.thread === open ? sending : null;
 			const note = open ? cardError.get(open) : void 0;
@@ -8461,7 +8603,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				behind: !!open && behind.has(open),
 				stopping: !!open && stopping.has(open),
 				reimporting: false,
-				full: meterNote(meter, createApi(host).origin)
+				full: meterNote(meter, createApi(host).origin),
+				staying: !!open && staying.has(open)
 			}), {
 				card: note && note.set === answer?.drafts?.id ? note.text : null,
 				box: open ? boxError.get(open) ?? failedLine(answer, drafting) ?? null : null
@@ -8535,7 +8678,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				refresh();
 			}
 		}
-		let moves = Promise.resolve();
+		const moves = new Moves(doc, win);
 		async function runMove(setId, press) {
 			const open = openThread();
 			const girl = open ? deps.girl(open) : null;
@@ -8549,19 +8692,24 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				refresh();
 				inchat.say(note);
 			});
+			else {
+				staying.add(open);
+				refresh();
+			}
 			try {
 				const api = createApi(host);
-				const told = moves.then(() => press ? moveChat(api, slug, press.app) : stayHere(api, slug, setId, "instagram"));
-				moves = told.catch(() => {});
-				await told;
+				await moves.tell(() => press ? moveChat(api, slug, press.app) : stayHere(api, slug, setId, "instagram"), () => stillOwed(api, whoOf(girl), setId, press ? answer.app : void 0));
 				cardError.delete(open);
 			} catch (e) {
 				cardError.set(open, {
 					set: setId,
 					text: e instanceof Error ? e.message : "RizzBot could not be reached. Try again."
 				});
+				if (!press) staying.delete(open);
 			}
-			drafts.refresh(key(open), whoOf(girl), true);
+			refresh();
+			await drafts.look(key(open), whoOf(girl));
+			if (!press) staying.delete(open);
 			refresh();
 		}
 		async function runSend(setId, line) {
@@ -8653,7 +8801,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		function chatChanged() {
 			if (win.location.href === seenHref) return;
 			seenHref = win.location.href;
-			followed = null;
 			const now = openThread();
 			if (boxOf) {
 				const kept = inchat.boxText();
@@ -8683,7 +8830,8 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					if (g) drafts.refresh(key(thread), whoOf(g), true);
 				}
 			},
-			key
+			key,
+			sending: () => sending !== null
 		};
 	}
 	var voiceTiming = {
@@ -8744,8 +8892,13 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			this.look(voiceTiming.gapMs);
 			this.d.settled();
 		}
+		spotted() {
+			return this.d.win.document.visibilityState !== "hidden" && this.drawn().length > 0 && !this.windowOpen();
+		}
 		due() {
-			if (!this.d.allowed()) return [];
+			return this.d.allowed() ? this.drawn() : [];
+		}
+		drawn() {
 			const s = this.d.spot();
 			if (!s) return [];
 			const wanted = this.d.wanted(s.thread);
@@ -8794,6 +8947,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				this.timer = null;
 				this.tick();
 			}, ms);
+		}
+		waiting(thread) {
+			return this.left(thread) > 0;
 		}
 		left(thread) {
 			return Array.from(this.d.wanted(thread)).filter((m) => (this.tries.get(m) ?? 0) < TRIES).length;
@@ -9033,6 +9189,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		};
 	}
 	var instagram_exports = __exportAll({
+		VOICE_KEY: () => VOICE_KEY,
 		ago: () => ago,
 		start: () => start$1,
 		storyTiming: () => storyTiming,
@@ -9047,6 +9204,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 	var lastAtKey = (threadId) => `ig.chatLastAt.${threadId}`;
 	var addedKey = (origin, handle) => `ig.inRizzBot.${origin}.${handle.toLowerCase()}`;
 	var chatOfKey = (herId) => `ig.chatOf.${herId}`;
+	var VOICE_KEY = "ig.voiceWords";
 	var VOICE_OFF = "ig.voiceOff";
 	var VOICE_OFF_MS = 864e5;
 	var VOICE_REFUSED = "ig.voiceRefused";
@@ -9193,6 +9351,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				return new Set(th ? unheard(th, th.nodes.keys()) : []);
 			},
 			allowed: () => {
+				if (!host.get("ig.voiceWords", VOICE_BY_ITSELF)) return false;
 				const until = host.get(VOICE_OFF, null);
 				return typeof until !== "number" || Date.now() >= until;
 			},
@@ -9781,12 +9940,54 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				drop: menu
 			};
 		}
+		let voiceAsked = false;
+		let voiceCard = null;
+		let voiceThen = () => {};
+		function askVoice() {
+			if (host.get("ig.voiceWords", null) !== null) {
+				if (voiceCard && panel.isShowing(voiceCard)) voiceThen();
+				return;
+			}
+			if (VOICE_BY_ITSELF || voiceAsked || held || ui?.sending() || !voice.spotted()) return;
+			const at = win.document.activeElement;
+			if (at && (at.localName === "rizzbot-connect-inchat" || (at.getAttribute("contenteditable") === "true" ? at.textContent : at.value)?.trim())) return;
+			held = true;
+			voiceQuestion(() => {
+				release();
+				voice.look();
+			});
+		}
+		function voiceQuestion(then) {
+			voiceAsked = true;
+			voiceThen = then;
+			const answer = (yes) => {
+				host.set(VOICE_KEY, yes);
+				then();
+			};
+			voiceCard = {
+				kind: "card",
+				title: "Read voice notes for you?",
+				text: ["RizzBot turns them into text, so your drafts know what was said. It presses View transcription for you."],
+				buttons: [{
+					label: "Yes, always",
+					primary: true,
+					onClick: () => answer(true)
+				}, {
+					label: "No",
+					quiet: true,
+					onClick: () => answer(false)
+				}],
+				onClose: then
+			};
+			panel.show(voiceCard);
+		}
 		function watchChat() {
 			if (win.document.visibilityState === "hidden") return;
 			const threadId = threadFromPath(win.location.pathname);
 			if (!threadId) return;
 			if (girlOf(threadId)) ui?.draw();
 			voice.look();
+			askVoice();
 			if (held) return;
 			const th = dm.thread(threadId);
 			if ((th?.detailAt ? live.tick(threadId, String(th.detailAt), th.pages, readingNow()) : false) || dm.version !== drawnVersion) {
@@ -10553,6 +10754,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					username: chat.her.username
 				};
 				try {
+					if (!VOICE_BY_ITSELF && !voiceAsked && host.get("ig.voiceWords", null) === null && voice.waiting(urlId)) await new Promise((then) => voiceQuestion(then));
 					await voice.readAll(urlId, sleep, (done, of) => {
 						if (o.stopped?.()) throw new SyncStopped();
 						o.show(`Reading voice messages (${done} of ${of})`, .88);
@@ -12181,11 +12383,6 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		};
 		return { kind: "hidden" };
 	}
-	function followReady(s) {
-		if (!s.badge?.slug) return false;
-		if (s.badge.kind !== "outdated") return true;
-		return s.historyAnswered && !s.syncing;
-	}
 	function importGate(s) {
 		return s.openMatch === s.matchId ? "go" : "open-her-first";
 	}
@@ -12381,7 +12578,8 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			toFoot: (scroller) => {
 				scroller.scrollTop = scroller.scrollHeight;
 			},
-			boxRoom: "0 16px 10px"
+			boxRoom: "0 16px",
+			restGap: 0
 		};
 	}
 	var ROW = /^\/app\/messages\/([0-9a-f]{48})\/?$/;
@@ -12922,7 +13120,10 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			const b = badges.get(id);
 			return !!b?.slug && b.kind !== "not-imported";
 		};
+		const mine = new Set();
+		const wordsMayGo = (id) => !ONLY_HIS || mine.has(id) || importing.has(id);
 		const sent = new Map();
+		let over = createApi(host).connection();
 		const inFlight = new Set();
 		const importing = new Map();
 		const reading = new Map();
@@ -12930,8 +13131,6 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		let uploaded = null;
 		let held = false;
 		let openedAt = Date.now();
-		let followed = null;
-		const historyAt = new Map();
 		const hand = new Hand(win);
 		const drafts = new DraftsWatch(() => createApi(host), () => refresh(), () => hand.gap());
 		const quiet = new QuietLook(win);
@@ -12950,6 +13149,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		const landed = new WeakMap();
 		const starting = new Set();
 		const stopping = new Map();
+		const staying = new Set();
 		const cardError = new Map();
 		const boxError = new Map();
 		const stopped = new Map();
@@ -13035,6 +13235,11 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		async function sync() {
 			const api = createApi(host);
 			if (syncing || !api.connected()) return;
+			if (api.connection() !== over) {
+				over = api.connection();
+				sent.clear();
+				mine.clear();
+			}
 			if (expireImports()) {
 				drawRings();
 				refresh();
@@ -13057,11 +13262,17 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				const next = askAgain.get(id);
 				if (next && ev) askAgain.set(id, lookAgain(version === sent.get(id) ? next.looks : 0));
 				else if (next) askAgain.delete(id);
-				return ev ? [{
+				if (!ev) return [];
+				const whole = wordsMayGo(id);
+				return [{
 					id,
 					version,
-					ev
-				}] : [];
+					whole,
+					ev: whole ? ev : {
+						matchId: ev.matchId,
+						personId: ev.personId
+					}
+				}];
 			});
 			if (!batch.length) return scheduleWaits();
 			syncing = true;
@@ -13070,6 +13281,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			for (const b of batch) if (b.version !== sent.get(b.id)) inFlight.add(b.id);
 			drawRings();
 			let failed = false;
+			let met = false;
 			try {
 				const queue = chunks(batch);
 				for (const chunk of queue) try {
@@ -13083,14 +13295,20 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 						const imp = importing.get(b.id);
 						const early = !!imp?.stopped && asked < imp.stopped.at;
 						if (early) sent.delete(b.id);
-						if (b.ev.history) historyAt.set(b.id, Date.now());
 						const lag = behind.get(b.id);
-						if (lag && lag.synced === null && b.version >= lag.version) {
+						if (b.whole && lag && lag.synced === null && b.version >= lag.version) {
 							lag.synced = drafts.moment();
 							drafts.refresh(b.id, { tinder_match: b.id }, true);
 						}
 						const badge = readBadge(r.badges?.[b.id]);
 						if (!badge) continue;
+						if (badge.kind === "not-imported") mine.delete(b.id);
+						else mine.add(b.id);
+						if (!b.whole && badge.kind !== "not-imported") {
+							sent.delete(b.id);
+							met = true;
+							continue;
+						}
 						const was = badges.get(b.id);
 						badges.set(b.id, badge);
 						badgeAt.set(b.id, Date.now());
@@ -13136,7 +13354,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				refresh();
 			}
 			if (failed) return scheduleSync(timing.retryMs);
-			if (again || recheck || capture.matchIds().some((id) => capture.matchVersion(id) !== sent.get(id) && capture.evidence(id))) return scheduleSync();
+			if (again || recheck || capture.matchIds().some((id) => capture.matchVersion(id) !== sent.get(id) && capture.evidence(id))) return scheduleSync(met ? 0 : void 0);
 			scheduleWaits();
 		}
 		function scheduleWaits() {
@@ -13473,14 +13691,14 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				behind: !!open && behind.has(open),
 				stopping: !!open && stopping.has(open),
 				reimporting: !!open && (addingNow !== null || reading.has(open) || importing.has(open)),
-				full: meterNote(meter, createApi(host).origin)
+				full: meterNote(meter, createApi(host).origin),
+				staying: !!open && staying.has(open)
 			}), {
 				card: note && note.set === answer?.drafts?.id ? note.text : null,
 				box: open ? boxError.get(open) ?? failedLine(answer, drafting) ?? stopped.get(open) ?? null : null
 			}, open, open ? capture.hasMessages(open) : null);
 		}
 		function refresh() {
-			follow();
 			drawInChat();
 			drawRings();
 			if (!held) panel.render({ kind: "hidden" });
@@ -13547,7 +13765,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				scheduleRuns(runsTiming.fastMs);
 			}
 		}
-		let moves = Promise.resolve();
+		const moves = new Moves(doc, win);
 		async function runMove(setId, press) {
 			const open = matchFromPath(win.location.pathname);
 			const answer = open ? drafts.get(open) : void 0;
@@ -13561,20 +13779,25 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				refresh();
 				inchat.say(note);
 			});
+			else {
+				staying.add(open);
+				refresh();
+			}
 			try {
 				const api = createApi(host);
-				const told = moves.then(() => press ? moveChat(api, slug, press.app) : stayHere(api, slug, setId, "tinder"));
-				moves = told.catch(() => {});
-				await told;
+				await moves.tell(() => press ? moveChat(api, slug, press.app) : stayHere(api, slug, setId, "tinder"), () => stillOwed(api, { tinder_match: open }, setId, press ? answer.app : void 0));
 				cardError.delete(open);
 			} catch (e) {
 				cardError.set(open, {
 					set: setId,
 					text: e instanceof Error ? e.message : "RizzBot could not be reached. Try again."
 				});
+				if (!press) staying.delete(open);
 			}
-			drafts.refresh(open, { tinder_match: open }, true);
 			scheduleSync(0);
+			refresh();
+			await drafts.look(open, { tinder_match: open });
+			if (!press) staying.delete(open);
 			refresh();
 		}
 		async function runSend(setId, line) {
@@ -13661,18 +13884,6 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				});
 			}
 			refresh();
-		}
-		function follow() {
-			const open = matchFromPath(win.location.pathname);
-			if (!open || followed === open) return;
-			const badge = badges.get(open) ?? null;
-			const slug = badge?.slug;
-			if (!slug || !followReady({
-				badge,
-				historyAnswered: (historyAt.get(open) ?? 0) >= openedAt,
-				syncing: inFlight.has(open)
-			})) return;
-			if (followChat(host, girlUrl(createApi(host).origin, slug)) !== "off") followed = open;
 		}
 		const release = () => {
 			held = false;
@@ -14017,7 +14228,6 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				return refresh();
 			}
 			openedAt = Date.now();
-			followed = null;
 			const now = matchFromPath(win.location.pathname);
 			if (boxOf) {
 				const kept = inchat.boxText();
@@ -14053,7 +14263,6 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				if (askingToConnect && createApi(host).connected()) {
 					askingToConnect = false;
 					release();
-					sent.clear();
 					scheduleSync(0);
 					scheduleRuns(runsTiming.firstMs);
 				} else {
@@ -14066,47 +14275,6 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", onReady, { once: true });
 		else onReady();
 	}
-	var HostScopeError = class extends Error {
-		constructor(message) {
-			super(message);
-			this.name = "HostScopeError";
-		}
-	};
-	function scopeHost(host, prefix) {
-		const check = (key) => {
-			if (typeof key !== "string" || !key.startsWith(prefix)) throw new HostScopeError(`storage key "${String(key)}" must start with "${prefix}"`);
-		};
-		const scoped = {
-			get: (key, fallback) => (check(key), host.get(key, fallback)),
-			set: (key, value) => (check(key), host.set(key, value)),
-			del: (key) => (check(key), host.del(key)),
-			request: (req) => {
-				let origin = "";
-				try {
-					origin = new URL(req.url).origin;
-				} catch {}
-				if (!isAllowedOrigin(origin)) return Promise.reject(new HostScopeError(`a site may only send to RizzBot, not ${req.url.slice(0, 80)}`));
-				return host.request(req);
-			},
-			openTab: (url, opts) => host.openTab(url, opts),
-			menu: (label, fn) => host.menu(label, fn),
-			unmenu: (id) => host.unmenu(id),
-			onChange: (key, fn) => (check(key), host.onChange(key, fn)),
-			version: host.version
-		};
-		registerScoped(scoped, host);
-		return scoped;
-	}
-	function matchPattern(pattern) {
-		const m = /^(\*|https?):\/\/(\*|(?:\*\.)?[^/*]+)(\/.*)$/.exec(pattern);
-		if (!m) throw new Error(`not a supported @match pattern: ${pattern}`);
-		const [, scheme, host, path] = m;
-		const esc = (s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
-		const schemeRe = scheme === "*" ? "https?" : scheme;
-		const hostRe = host === "*" ? "[^/]+" : host.startsWith("*.") ? `(?:[^/]+\\.)?${esc(host.slice(2))}` : esc(host);
-		const pathRe = path.split("*").map(esc).join(".*");
-		return new RegExp(`^${schemeRe}://${hostRe}${pathRe}$`);
-	}
 	var manifests = Object.assign({
 		"./gmessages/site.json": site_default$2,
 		"./instagram/site.json": site_default$1,
@@ -14117,6 +14285,16 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		"./instagram/index.ts": instagram_exports,
 		"./tinder/index.ts": tinder_exports
 	});
+	function matchPattern(pattern) {
+		const m = /^(\*|https?):\/\/(\*|(?:\*\.)?[^/*]+)(\/.*)$/.exec(pattern);
+		if (!m) throw new Error(`not a supported @match pattern: ${pattern}`);
+		const [, scheme, host, path] = m;
+		const esc = (s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+		const schemeRe = scheme === "*" ? "https?" : scheme;
+		const hostRe = host === "*" ? "[^/]+" : host.startsWith("*.") ? `(?:[^/]+\\.)?${esc(host.slice(2))}` : esc(host);
+		const pathRe = path.split("*").map(esc).join(".*");
+		return new RegExp(`^${schemeRe}://${hostRe}${pathRe}$`);
+	}
 	var PLACEHOLDER_DESCRIPTION = /what it does here, in one line/;
 	function manifestProblems(dir, m) {
 		const at = `src/sites/${dir}/site.json`;
@@ -14134,6 +14312,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		}
 		if (typeof m?.storage !== "string" || !/^[a-z][a-z0-9]*\.$/.test(m.storage)) out.push(`${at}: storage must be a key prefix like "ig." or "tinder."`);
 		if (!Array.isArray(m?.network) || !m.network.every((f) => typeof f === "string" && /^[\w.-]+$/.test(f))) out.push(`${at}: network must list file names in the folder ([] for none)`);
+		if (m?.extension !== void 0 && m.extension !== true) out.push(`${at}: extension is true (it is in the browser extensions too) or left out`);
 		if (m?.requests !== void 0 && m.requests !== "none") out.push(`${at}: requests is "none" (a passive site) or left out`);
 		if (m?.presses !== void 0 && !(Array.isArray(m.presses) && m.presses.length > 0 && m.presses.every((f) => typeof f === "string" && /^[\w-]+\.ts$/.test(f)))) out.push(`${at}: presses must list .ts file names in the folder, or be left out`);
 		if (m?.testUrls !== void 0) {
@@ -14194,25 +14373,26 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 	}
 	var win = typeof _unsafeWindow !== "undefined" ? _unsafeWindow : window;
 	var host = gmHost;
-	host.menu("Connect to RizzBot", () => openConnect(host, win.navigator.userAgent));
-	host.menu("Disconnect from RizzBot", () => {
-		const origin = currentOrigin(host);
-		if (!connectionFor(host, origin)) return win.alert("RizzBot Connect is not connected.");
-		createApi(host).call("POST", "/api/recorder/disconnect").then(() => true, (e) => e instanceof ApiError && e.status === 401 || e instanceof NotConnectedError).then((revoked) => {
-			clearConnection(host, origin);
-			win.alert(revoked ? "Disconnected from RizzBot." : "This browser forgot its RizzBot connection, but RizzBot could not be reached to end it. Remove it on your RizzBot profile page (Me).");
+	function run() {
+		host.menu("Connect to RizzBot", () => openConnect(host, win.navigator.userAgent));
+		host.menu("Disconnect from RizzBot", () => {
+			const origin = currentOrigin(host);
+			if (!connectionFor(host, origin)) return win.alert("RizzBot Connect is not connected.");
+			createApi(host).call("POST", "/api/recorder/disconnect").then(() => true, (e) => e instanceof ApiError && e.status === 401 || e instanceof NotConnectedError).then((revoked) => {
+				clearConnection(host, origin);
+				win.alert(revoked ? "Disconnected from RizzBot." : "This browser forgot its RizzBot connection, but RizzBot could not be reached to end it. Remove it on your RizzBot profile page (Me).");
+			});
 		});
-	});
-	host.menu("Which RizzBot site", () => {
-		const now = currentOrigin(host);
-		const next = win.prompt(`RizzBot Connect sends to:\n${now}\n\nType ${PRODUCTION_ORIGIN} or a dev server like http://localhost:3000`, now);
-		if (next === null) return;
-		if (!setOrigin(host, next)) win.alert("That is not a RizzBot address this script may send to.");
-	});
-	if (SITE_PROBLEMS.length) console.error("RizzBot Connect: sites left out:\n" + SITE_PROBLEMS.join("\n"));
-	var site = siteFor(win.location.href);
-	if (site) startSite(site, host, win);
-	else if (isConnectPage(win.location)) runConnectPage(host, win);
-	var follower = !site && !isConnectPage(win.location) && isAllowedOrigin(win.location.origin) ? runFollower(host, win) : null;
-	installFollowMenu(host, (t) => win.alert(t), (on) => on ? follower?.start() : follower?.stop());
+		host.menu("Which RizzBot site", () => {
+			const now = currentOrigin(host);
+			const next = win.prompt(`RizzBot Connect sends to:\n${now}\n\nType ${PRODUCTION_ORIGIN} or a dev server like http://localhost:3000`, now);
+			if (next === null) return;
+			if (!setOrigin(host, next)) win.alert("That is not a RizzBot address this script may send to.");
+		});
+		if (SITE_PROBLEMS.length) console.error("RizzBot Connect: sites left out:\n" + SITE_PROBLEMS.join("\n"));
+		const site = siteFor(win.location.href);
+		if (site) startSite(site, host, win);
+		else if (isConnectPage(win.location)) runConnectPage(host, win);
+	}
+	if (!anotherIsHere(win)) run();
 })();
