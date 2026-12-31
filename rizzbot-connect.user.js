@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.37.1
+// @version      1.37.2
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -3899,7 +3899,16 @@ svg { width: 16px; height: 16px; flex: none; display: block; }
 /* ---- the card: as wide as its longest draft, at most 60% of the chat, on his side ---- */
 .block { padding: var(--card-room, 10px 0 12px); display: flex; justify-content: flex-end; align-items: flex-start; }
 /* a chat with no message yet has no message list: the card sits just above the box instead */
-.wrap[data-foot="1"] .block { padding: 6px 16px 12px; }
+:host([data-foot="1"]) .block { padding: 6px 16px 12px; }
+/* there it lies over what the page shows of her, her photo (runBehind): she shows through it a little, and what is beside
+   the card is the page's own, to press and to scroll */
+:host([data-foot="1"]) { position: relative; z-index: 1; pointer-events: none; }
+:host([data-foot="1"]) .block > * { pointer-events: auto; }
+:host([data-foot="1"]) .card { background: rgb(24 25 30 / .48); }
+:host([data-foot="1"][data-light]) .card { background: rgb(24 25 30 / .78); }
+/* (small words on it have to be read over any photo) */
+:host([data-foot="1"]) .card:has(.talk, .full, .err, .meterfoot, .sign, .stay, .slim) { background: rgb(24 25 30 / .88); }
+:host([data-foot="1"]) .bar .lab { color: hsl(220 14% 88%); }
 /* at least 330px: what RizzBot does and its Stop fit on the card's edge in one row (.edge).
    Its shadow is as light as before the glass: the chat ends right under the card (6px on Instagram) and cuts
    it there, and on a light page the landing's deep one ended in a hard grey line over the box */
@@ -4249,6 +4258,7 @@ ${GHOST_CSS}
 				const at = e.target;
 				if (!(at?.closest?.(".pop.tapped") ?? (at?.closest?.(".seat")?.nextElementSibling?.classList.contains("tapped") ? at : null))) this.setPop(null);
 			}, true);
+			this.cardHost.addEventListener("wheel", (e) => this.wheel(e), { passive: true });
 			this.cardWrap.addEventListener("click", (e) => {
 				if (Date.now() - this.veiledAt < DOUBLE_MS) {
 					e.preventDefault();
@@ -4374,6 +4384,7 @@ ${GHOST_CSS}
 			const field = this.page.spot()?.field;
 			const ink = field ? this.win.getComputedStyle(field).color : "";
 			if (!ink || ink === "rgba(0, 0, 0, 0)") return;
+			this.cardHost.toggleAttribute("data-light", (ink.match(/\d+/g) ?? []).slice(0, 3).every((n) => Number(n) < 128));
 			for (const wrap of [this.cardWrap, this.boxWrap]) if (wrap.style.getPropertyValue("--ink") !== ink) wrap.style.setProperty("--ink", ink);
 		}
 		shadow(part) {
@@ -4568,7 +4579,7 @@ ${GHOST_CSS}
 			const look = this.win.getComputedStyle(block);
 			const round = Number.parseFloat(look.paddingTop) + Number.parseFloat(look.paddingBottom) || 0;
 			const tall = block.querySelector(".card").getBoundingClientRect().height;
-			const shows = (this.boxHost.isConnected ? this.boxHost : parts.row).getBoundingClientRect().top - (parts.scroller?.getBoundingClientRect().top ?? 0) - 24;
+			const shows = (this.boxHost.isConnected ? this.boxHost : parts.row).getBoundingClientRect().top - ((parts.scroller ?? parts.area)?.getBoundingClientRect().top ?? 0) - 24;
 			this.least = Math.max(0, Math.min(Math.max(this.least, Math.max(tall, usualRoom(all)) + round), shows));
 			if (this.least) block.style.minHeight = `${this.least}px`;
 		}
@@ -5253,7 +5264,7 @@ ${GHOST_CSS}
 				if (this.cardHost.isConnected) this.cardHost.remove();
 				this.cardOn = false;
 			} else if (wantCard) {
-				if (this.cardWrap.getAttribute("data-foot") !== (foot ? "1" : "0")) this.cardWrap.setAttribute("data-foot", foot ? "1" : "0");
+				if (this.cardHost.getAttribute("data-foot") !== (foot ? "1" : "0")) this.cardHost.setAttribute("data-foot", foot ? "1" : "0");
 				if (!foot) {
 					this.footFor = null;
 					this.cardOn = true;
@@ -5296,6 +5307,25 @@ ${GHOST_CSS}
 			this.wasBox = this.boxHost.isConnected;
 		}
 		telling = false;
+		wheeled = {
+			to: 0,
+			at: -1e9
+		};
+		wheel(e) {
+			const el = this.footFor && !e.ctrlKey ? this.behind?.el : null;
+			if (!el) return;
+			const by = e.deltaMode === 1 ? e.deltaY * 20 : e.deltaY;
+			const now = this.win.performance.now();
+			const to = (now - this.wheeled.at < 250 ? this.wheeled.to : el.scrollTop) + by;
+			this.wheeled = {
+				to: Math.max(0, Math.min(to, el.scrollHeight - el.clientHeight)),
+				at: now
+			};
+			el.scrollTo({
+				top: this.wheeled.to,
+				behavior: Math.abs(by) >= 40 ? "smooth" : "auto"
+			});
+		}
 		solid(n) {
 			return !/^(transparent|rgba\(.*, 0\)|)$/.test(this.win.getComputedStyle(n).backgroundColor);
 		}
@@ -5339,7 +5369,8 @@ ${GHOST_CSS}
 		}
 		runBehind(parts, measure = false) {
 			const gap = this.page.restGap;
-			const el = gap !== void 0 && this.boxHost.isConnected ? parts?.scroller ?? null : null;
+			const bare = parts && !parts.scroller && parts.area && (this.behind?.el === parts.area || this.footNow(parts.id)) ? parts.area : null;
+			const el = gap !== void 0 && this.boxHost.isConnected ? parts?.scroller ?? bare : null;
 			const old = this.behind;
 			if (old && (old.el !== el || old.row !== parts?.row)) {
 				this.giveBack();
@@ -5353,6 +5384,7 @@ ${GHOST_CSS}
 				this.behind = {
 					el,
 					row: parts.row,
+					bare: !!bare,
 					room: Number.parseFloat(this.win.getComputedStyle(el).paddingBottom) || 0,
 					deep: 0,
 					by: null,
@@ -5364,6 +5396,9 @@ ${GHOST_CSS}
 				this.sizes?.observe(parts.row);
 			}
 			const u = this.behind;
+			const listed = u.bare && !bare;
+			u.bare = !!bare;
+			const above = this.cardHost.isConnected && this.footFor === parts.id ? this.cardHost.offsetHeight : 0;
 			const { padding, margin } = {
 				padding: el.style.paddingBottom,
 				margin: u.by?.style.marginBottom
@@ -5374,10 +5409,10 @@ ${GHOST_CSS}
 				if (!u.by && u.deep > 0) this.findDepth(parts, u.deep);
 				if (u.by) this.openGrounds(u.el, field.round ? this.fieldSeen.parentElement : null);
 			}
-			const deep = u.by && this.boxErr?.hidden !== false ? u.deep : 0;
+			const deep = !u.by || above && !this.cardWrap.querySelector(".card") ? 0 : above + (this.boxErr?.hidden !== false ? u.deep : 0);
 			if (u.by) this.lend(u.by, "margin-bottom", `${u.margin - deep}px`);
 			this.lend(el, "padding-bottom", `${u.room + gap + deep}px`);
-			return el.style.paddingBottom !== padding || u.by?.style.marginBottom !== margin;
+			return listed || el.style.paddingBottom !== padding || u.by?.style.marginBottom !== margin;
 		}
 		openGrounds(el, from) {
 			const over = new Set();
@@ -5521,7 +5556,10 @@ ${GHOST_CSS}
 				if (this.boxHost.isConnected) this.measured();
 			}, inchatTiming.clockMs);
 			const Sizes = this.win.ResizeObserver;
-			if (Sizes) new Sizes(() => this.settle()).observe(this.cardHost);
+			if (Sizes) new Sizes(() => {
+				this.settle();
+				if (this.footFor) this.runBehind(this.page.spot());
+			}).observe(this.cardHost);
 			if (Sizes) {
 				this.sizes = new Sizes(() => this.measured());
 				this.sizes.observe(this.boxHost);
@@ -13650,7 +13688,8 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			row,
 			scroller: log && list ? scroller : null,
 			log: log && list ? log : null,
-			list: log ? list : null
+			list: log ? list : null,
+			area: scroller
 		};
 	}
 	function ownBubbles(list, text) {
