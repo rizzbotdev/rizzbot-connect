@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.36.0
+// @version      1.37.0
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -3275,6 +3275,7 @@ ${curveFrames("rzfill", (k) => `transform: scaleX(${k.toFixed(4)})`)}
 		} : null;
 	}
 	var IMPORTING = "Importing her";
+	var THINKING = "Thinking it over";
 	var HIDDEN_BOX = {
 		show: false,
 		busy: false,
@@ -3327,7 +3328,6 @@ ${curveFrames("rzfill", (k) => `transform: scaleX(${k.toFixed(4)})`)}
 				said: null,
 				sending: s.sending,
 				working: null,
-				wait: null,
 				stop: false,
 				stopping: false,
 				full: null
@@ -3340,26 +3340,44 @@ ${curveFrames("rzfill", (k) => `transform: scaleX(${k.toFixed(4)})`)}
 		const stage = ahead ? job.stage ?? "Working on her" : job?.writing ? job.stage ?? (job.look === "import" ? "Importing her" : null) : sent ? IMPORTING : null;
 		const stopping = s.drafting && s.stopping;
 		const stop = job?.writing ? job.stop : !sent && (s.starting || !!job || s.answer?.draftInMs !== 0);
-		const wait = s.drafting && !ahead && !(sent && d) ? s.wait : null;
-		const other = !s.drafting && job && job.look !== "draft" ? job.stage ?? "Working on her" : null;
+		const wait = s.drafting && !ahead ? s.wait : null;
+		const asking = s.drafting && !!s.wait?.asked;
+		const grades = job?.look === "draft" || job?.look === "import" && !!d?.grading;
+		const other = !s.drafting && job && !grades ? job.stage ?? "Working on her" : null;
 		const was = s.answer?.said ?? null;
 		const said = !was || s.behind || s.drafting || d && d.id === s.staleSet || !!s.staleSaid && was.at === s.staleSaid ? null : was;
 		const full = s.drafting || s.behind ? null : s.full;
-		if (d && d.id !== s.staleSet) return {
-			card: {
-				kind: "drafts",
-				drafts: d,
-				said,
-				sending: null,
-				working: s.drafting ? stage ?? "Writing your drafts" : other,
-				wait,
-				stop: s.drafting && stop,
-				stopping,
-				full,
-				staying: !!s.staying
-			},
-			box
-		};
+		if (d && d.id !== s.staleSet) {
+			if (s.drafting && !asking && !sent) return {
+				card: {
+					kind: "drafting",
+					stage,
+					wait,
+					stop,
+					stopping,
+					again: {
+						set: d.id,
+						lines: d.lines.length
+					}
+				},
+				box
+			};
+			return {
+				card: {
+					kind: "drafts",
+					drafts: d,
+					said,
+					sending: null,
+					working: asking ? ahead ? stage : THINKING : s.drafting ? stage : other,
+					...asking ? { asking } : {},
+					stop: s.drafting && stop,
+					stopping,
+					full,
+					staying: !!s.staying
+				},
+				box
+			};
+		}
 		if (s.drafting) return {
 			card: {
 				kind: "drafting",
@@ -3426,22 +3444,27 @@ ${curveFrames("rzfill", (k) => `transform: scaleX(${k.toFixed(4)})`)}
 			]
 		}
 	];
-	var windowAt = (k) => `translateX(${((k - 1) * 100).toFixed(2)}%)`;
-	var insideAt = (k) => `translateX(${((1 - k) * 100).toFixed(2)}%)`;
+	var litAt = (k) => `translateX(${((k - 1) * 100).toFixed(2)}%)`;
+	var shadeAt = (k) => `translateX(${(k * 100).toFixed(2)}%)`;
 	var GHOST_CSS = `
 /* the empty drafts of a wait (ghosts.ts): a bubble as tall as one line of a real one, its words as small blocks */
 .gh { position: relative; padding: 8px 12px; border-radius: 16px 16px 2px 16px; background: hsl(156 26% 17%); font: var(--bub-font, 16px/21px var(--round)); overflow: hidden; }
 .rowg + .rowg .gh { opacity: .6; }
 .gh .words { position: absolute; inset: 0 12px; display: flex; align-items: center; gap: 6px; }
-.gh .words i { flex: 1 1 0; height: 5px; border-radius: 9px; background: rgb(255 255 255 / .13); }
-.gh .lit, .gh .in { position: absolute; inset: 0; }
-.gh .lit { overflow: hidden; background: var(--green); transform: ${windowAt(0)}; }
-.gh .in { transform: ${insideAt(0)}; }
-.gh .in i { background: rgb(255 255 255 / .8); }
-.rowg:first-child .lit { animation: rzwindow calc(var(--usual) * 6) linear var(--since) both; }
-.rowg:first-child .in { animation: rzinside calc(var(--usual) * 6) linear var(--since) both; }
-${curveFrames("rzwindow", (k) => `transform: ${windowAt(k)}`)}
-${curveFrames("rzinside", (k) => `transform: ${insideAt(k)}`)}
+.gh .words i { flex: 1 1 0; height: 5px; border-radius: 9px; background: rgb(255 255 255 / .8); }
+.gh .lit, .gh .shade { position: absolute; inset: 0; }
+.gh .lit { background: var(--green); transform: ${litAt(0)}; }
+.gh .shade { background: hsl(156 26% 17% / .84); }
+/* (what does not fill has no green at all: beside a bubble whose width is no whole number of pixels, on a scaled screen, a light
+   strip of it was seen at the left side) */
+.rowg:not(:first-child) .lit, .rowg.left .lit, .ghosts.empty .lit { visibility: hidden; }
+.rowg:first-child .lit { animation: rzlit calc(var(--usual) * 6) linear var(--since) both; }
+.rowg:first-child .shade { animation: rzshade calc(var(--usual) * 6) linear var(--since) both; }
+${curveFrames("rzlit", (k) => `transform: ${litAt(k)}`)}
+${curveFrames("rzshade", (k) => `transform: ${shadeAt(k)}`)}
+/* (in the place of older drafts, whose rows may be taller) */
+.there .rowg { align-items: flex-start; }
+.there .bubs { min-height: 36px; justify-content: center; }
 /* the turn: the card's ground grows from the ghosts' size to its own, and under each message lies its empty draft */
 .card.turning { background: none; border-color: transparent; box-shadow: none; position: relative; }
 /* (a long message begins further right: it never makes the chat wider) */
@@ -3461,27 +3484,53 @@ ${curveFrames("rzinside", (k) => `transform: ${insideAt(k)}`)}
 		const shape = SHAPES[i];
 		const gh = make(doc, "div", "gh");
 		gh.style.width = `${shape.wide}%`;
-		const words = () => {
-			const all = make(doc, "div", "words");
-			for (const share of shape.words) {
-				const word = doc.createElement("i");
-				word.style.flexGrow = String(share);
-				all.append(word);
-			}
-			return all;
-		};
-		const inside = make(doc, "div", "in");
-		inside.append(words());
-		const lit = make(doc, "div", "lit");
-		lit.append(inside);
-		gh.append(doc.createTextNode("​"), words(), lit);
+		const words = make(doc, "div", "words");
+		for (const share of shape.words) {
+			const word = doc.createElement("i");
+			word.style.flexGrow = String(share);
+			words.append(word);
+		}
+		gh.append(doc.createTextNode("​"), make(doc, "div", "lit"), words, make(doc, "div", "shade"));
 		return gh;
 	}
-	function ghosts(doc, wait, row) {
-		const all = make(doc, "div", "ghosts");
-		SHAPES.forEach((_, i) => all.append(row(ghost(doc, i))));
-		byWait(all, wait);
+	function ghosts(doc, wait, row, most = SHAPES.length) {
+		const all = make(doc, "div", wait ? "ghosts" : "ghosts empty");
+		SHAPES.slice(0, Math.max(1, most)).forEach((_, i) => all.append(row(ghost(doc, i))));
+		if (wait) byWait(all, wait);
 		return all;
+	}
+	function roomIn(root) {
+		const first = root.querySelector(".card .rowd");
+		const card = first?.closest(".card");
+		const c = card?.getBoundingClientRect();
+		if (!card || !c?.width) return null;
+		const parts = Array.from(first.parentElement.children).filter((x) => !x.matches(".ground, .left"));
+		const tall = (x) => x.getBoundingClientRect().height;
+		return {
+			width: c.width,
+			height: c.height,
+			above: parts.slice(0, parts.indexOf(first)).reduce((sum, x) => sum + tall(x), 0),
+			rows: parts.filter((x) => x.matches(".rowd")).map(tall)
+		};
+	}
+	function standIn(card, all, room) {
+		const rows = Array.from(all.children);
+		const whole = room.rows.reduce((a, b) => a + b, 0);
+		Object.assign(card.style, {
+			width: `${room.width}px`,
+			minHeight: `${room.height}px`
+		});
+		all.style.marginTop = `${room.above}px`;
+		all.classList.add("there");
+		rows.forEach((row, i) => row.style.minHeight = `${room.rows.length === rows.length ? room.rows[i] : whole / rows.length}px`);
+	}
+	function usualRoom(all) {
+		const bubble = all.querySelector(".gh")?.getBoundingClientRect().height ?? 0;
+		const wide = all.querySelector(".bubs")?.getBoundingClientRect().width ?? 0;
+		if (!bubble || !wide) return 0;
+		const line = bubble - 16;
+		const rows = all.children.length;
+		return 14 + rows * (16 + bubble + 4 + bubble) + (rows - 1) + (wide < 300 ? 2 : 1) * line + 37;
 	}
 	function ghostsIn(root, now = Date.now()) {
 		const all = root.querySelector(".ghosts");
@@ -3504,6 +3553,7 @@ ${curveFrames("rzinside", (k) => `transform: ${insideAt(k)}`)}
 					side: c.right - r.right,
 					wide: r.width,
 					bubble,
+					down: b.top - r.top,
 					right: c.right - b.right,
 					width: b.width,
 					height: b.height,
@@ -3519,6 +3569,18 @@ ${curveFrames("rzinside", (k) => `transform: ${insideAt(k)}`)}
 		restMs: 80
 	};
 	var QUICK = "cubic-bezier(.3, .7, .2, 1)";
+	function glassFrom(root, from) {
+		const card = root.querySelector(".veil")?.closest(".card");
+		if (!card) return false;
+		if (typeof card.animate !== "function") return true;
+		const c = card.getBoundingClientRect();
+		const cut = (px) => `${px > 0 ? px : -40}px`;
+		card.animate([{ clipPath: `inset(${cut(from.top - c.top)} -40px ${cut(c.bottom - from.bottom)} ${cut(c.width - from.width)} round 20px)` }, { clipPath: "inset(-40px -40px -40px -40px round 20px)" }], {
+			duration: turnTiming.ms,
+			easing: QUICK
+		});
+		return true;
+	}
 	function turnGhosts(win, root, from) {
 		const card = root.querySelector(".card");
 		if (!card || typeof card.animate !== "function") return 0;
@@ -3590,29 +3652,24 @@ ${curveFrames("rzinside", (k) => `transform: ${insideAt(k)}`)}
 			}], t.ms, at);
 			const under = was.bubble;
 			under.classList.add("under");
-			under.style.top = `${b.top - r.top - row.clientTop}px`;
 			row.append(under);
 			extra.push(under);
-			play(under, [{
-				right: `${was.right - (c.right - r.right)}px`,
-				width: `${was.width}px`,
-				height: `${was.height}px`
-			}, {
-				right: `${r.right - b.right}px`,
-				width: `${b.width}px`,
-				height: `${b.height}px`
-			}], t.ms, at);
+			const place = (top, right, box) => ({
+				top: `${top - row.clientTop}px`,
+				right: `${right}px`,
+				width: `${box.width}px`,
+				height: `${box.height}px`
+			});
+			play(under, [place(was.down, was.right - (c.right - r.right), was), place(b.top - r.top, r.right - b.right, b)], t.ms, at);
 			if (i) play(under, [{ opacity: .6 }, { opacity: 1 }], 60, at, "linear");
-			const [lit, inside] = [under.querySelector(".lit"), under.querySelector(".in")];
-			play(lit, [{ transform: windowAt(was.full) }, { transform: windowAt(1) }], t.ms, at);
-			play(inside, [{ transform: insideAt(was.full) }, { transform: insideAt(1) }], t.ms, at);
-			for (const words of Array.from(under.querySelectorAll(".words"))) {
-				Object.assign(words.style, {
-					width: `${was.width - 24}px`,
-					height: `${was.height}px`
-				});
-				play(words, [{ clipPath: "inset(0px 0px 0px -12px)" }, { clipPath: `inset(0px 0px 0px ${was.width - 12}px)` }], t.ms, at);
-			}
+			play(under.querySelector(".lit"), [{ transform: litAt(was.full) }, { transform: litAt(1) }], t.ms, at);
+			play(under.querySelector(".shade"), [{ transform: shadeAt(was.full) }, { transform: shadeAt(1) }], t.ms, at);
+			const words = under.querySelector(".words");
+			Object.assign(words.style, {
+				width: `${was.width - 24}px`,
+				height: `${was.height}px`
+			});
+			play(words, [{ clipPath: "inset(0px 0px 0px -12px)" }, { clipPath: `inset(0px 0px 0px ${was.width - 12}px)` }], t.ms, at);
 			for (const x of bubs.slice(1)) play(x, [{
 				opacity: 0,
 				transform: "translateY(-14px)"
@@ -3632,8 +3689,8 @@ ${curveFrames("rzinside", (k) => `transform: ${insideAt(k)}`)}
 			extra.push(el);
 			card.prepend(el);
 		}
-		for (const other of Array.from(card.querySelectorAll(".rowd .seat, .bar .lab"))) play(other, [{ opacity: 0 }, { opacity: 1 }], t.fadeMs);
-		for (const other of Array.from(card.querySelectorAll(":scope > :not(.rowd, .rowg, .bar, .foot)"))) play(other, [{ opacity: 0 }, { opacity: 1 }], t.fadeMs, t.restMs);
+		for (const other of Array.from(card.querySelectorAll(".rowd .seat"))) play(other, [{ opacity: 0 }, { opacity: 1 }], t.fadeMs);
+		for (const other of Array.from(card.querySelectorAll(":scope > :not(.rowd, .rowg)"))) play(other, [{ opacity: 0 }, { opacity: 1 }], t.fadeMs, t.restMs);
 		card.classList.add("turning");
 		card.prepend(ground);
 		win.setTimeout(() => {
@@ -3840,10 +3897,10 @@ svg { width: 16px; height: 16px; flex: none; display: block; }
 @keyframes rzgrow { from { grid-template-rows: 0fr; opacity: 0; } to { grid-template-rows: 1fr; opacity: 1; } }
 
 /* ---- the card: as wide as its longest draft, at most 60% of the chat, on his side ---- */
-.block { padding: var(--card-room, 10px 0 12px); display: flex; justify-content: flex-end; }
+.block { padding: var(--card-room, 10px 0 12px); display: flex; justify-content: flex-end; align-items: flex-start; }
 /* a chat with no message yet has no message list: the card sits just above the box instead */
 .wrap[data-foot="1"] .block { padding: 6px 16px 12px; }
-/* at least 330px: how long the last answer took, the step of a new run and its Stop fit on one row, so a run starting never makes the card taller.
+/* at least 330px: what RizzBot does and its Stop fit on the card's edge in one row (.edge).
    Its shadow is as light as before the glass: the chat ends right under the card (6px on Instagram) and cuts
    it there, and on a light page the landing's deep one ended in a hard grey line over the box */
 .card { width: fit-content; min-width: min(100%, 330px); max-width: 60%; background: linear-gradient(#292b31, #1a1b1f) border-box; border: 1px solid rgb(255 255 255 / .11); border-radius: 20px; padding: 6px; box-shadow: 0 10px 30px rgb(0 0 0 / .45), inset 0 1px 0 rgb(255 255 255 / .09); display: flex; flex-direction: column; }
@@ -3852,9 +3909,9 @@ svg { width: 16px; height: 16px; flex: none; display: block; }
 /* The browser finds what is under the pointer from the top layer down, and a part of the card with no layer of its own
    is asked last, after every message of the chat: 1,460 of them, for every press and hover on it (2026-12-28). So each
    part has one, as a draft's row does (.rowd). The card itself has none: its shadow lies under the messages. */
-.bar, .talk, .err, .hold, .foot, .meterfoot, .lone, .line { position: relative; }
+.bar, .talk, .err, .slim, .meterfoot, .lone, .line { position: relative; }
 .rowd, .rowg { display: flex; align-items: center; gap: 8px; padding: 8px 4px; position: relative; }
-.rowd + .rowd, .rowg + .rowg, .hold + .rowd { border-top: 1px solid rgb(255 255 255 / .07); }
+.rowd + .rowd, .rowg + .rowg { border-top: 1px solid rgb(255 255 255 / .07); }
 .rowd.dim { opacity: .4; }
 /* Send, at the top of the row's left side, level with the middle of a one-line bubble, as on her page */
 .ctl { display: flex; align-items: center; align-self: flex-start; flex: none; min-height: 36px; }
@@ -3903,9 +3960,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 
 /* RizzBot's words, at the bottom of the card: folded behind her page's quiet "Worked for 14s" row, shown on a press */
 .bar { border-top: 1px solid rgb(255 255 255 / .07); padding: 6px 4px 2px; display: flex; flex-direction: column; gap: 4px; }
-/* (in a very narrow chat a run's words and its Stop go under "Worked for 14s": beside it they stuck out of the card) */
-.bar .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; min-height: 20px; }
-.bar .side { margin-left: auto; }
+.bar .top { display: flex; align-items: center; min-height: 20px; }
 .bar .lab { display: flex; width: fit-content; align-items: center; gap: 4px; border: 0; background: none; border-radius: 4px; padding: 2px 4px; font-size: 11.5px; color: hsl(240 6% 66% / .55); transition: color .15s; }
 .bar .lab:hover { color: hsl(240 6% 66%); }
 .bar .lab svg { width: 12px; height: 12px; transition: transform .15s; }
@@ -3915,7 +3970,22 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .full p + p, .ans p + p { margin-top: .7em; }
 .mark { width: 18px; height: 18px; border-radius: 50%; flex: none; display: block; }
 .side { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: hsl(240 6% 66% / .8); flex: none; margin-top: 1px; }
-.foot { border-top: 1px solid rgb(255 255 255 / .07); display: flex; justify-content: flex-end; padding: 8px 8px 4px; }
+/* WHAT COMES AND GOES beside the drafts (the owner, 2026-12-31: "it just disappears and everything shifts down"): a small plate on the
+   card's own edge, in the room under the last line and under the card. It takes no height, so nothing moves for it */
+.edge { position: relative; height: 0; margin-top: auto; }
+.edge .side { position: absolute; right: 8px; bottom: -13px; height: 20px; max-width: calc(100% - 16px); margin: 0; padding: 0 8px; border: 1px solid rgb(255 255 255 / .14); border-radius: 999px; background: #24262b; font-size: 11.5px; line-height: 18px; color: hsl(240 6% 72%); }
+.edge .side:has(.stop) { padding-right: 0; }
+.edge .side > .spin { flex: none; }
+.edge .side .say { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edge .stop { position: relative; width: 48px; border-width: 0 0 0 1px; border-radius: 0 999px 999px 0; }
+/* (a finger needs more than the 18 px he sees: 14 more above it, where that is only to read, and never over something he may press there: a
+   grade, Hide drafts, Still on Tinder. Under it what the chat has room for, 6 at most: more would make the chat longer, and it would move) */
+.rowd + .edge { --up: 4px; }
+.veil:not(.part) + .edge, .stay + .edge, .meterfoot + .edge { --up: 2px; }
+.edge .stop::before { content: ""; position: absolute; inset: calc(-1 * var(--up, 14px)) -8px calc(-1 * clamp(0px, var(--card-under, 12px) - 6px, 6px)) -8px; }
+/* what he reads or presses at the card's very end keeps clear of the plate, which reaches 7 px up into the card: always, also with no plate
+   there, so nothing moves when it comes (a draft's row has that room of its own) */
+.last { margin-bottom: 8px; }
 /* a message of the chat it quotes: that message's bubble, his blue or her grey; a line to send: the drafts' green */
 .q { display: inline-block; max-width: 100%; padding: .12em .55em; border-radius: 12px; font-family: var(--round); font-size: .93em; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; }
 .q.him { background: linear-gradient(135deg, hsl(211 100% 52% / .55), hsl(228 85% 58% / .55)); color: hsl(0 0% 100% / .92); border-bottom-right-radius: 5px; }
@@ -3930,13 +4000,51 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .talk .ans { display: flex; gap: 8px; align-items: flex-start; }
 .talk .ans > div { font-size: 13px; line-height: 1.55; color: #d6d6dc; flex: 1; min-width: 0; }
 .talk .ans .mark { margin-top: 1px; }
-/* "don't reply" and its kin: her page's row (hold-row.tsx): the call's icon where Send sits, a dashed bubble with the call, one sentence why under it */
-.hold { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: 8px; padding: 8px 4px; }
-.hold .hi { display: flex; min-height: 32px; width: 32px; align-items: center; justify-content: center; }
-.hold .hi svg { width: 17px; height: 17px; }
-.hold .hb { display: flex; min-width: 0; flex-direction: column; align-items: flex-end; gap: 4px; }
-.hold .call { max-width: 92%; border-radius: 16px 16px 2px 16px; border: 1px dashed; padding: 5px 12px; font: 12.5px/1.625 var(--round); }
-.hold .because { max-width: 100%; text-align: right; font-size: 11.5px; line-height: 1.4; color: hsl(240 6% 66%); }
+/* "DON'T TEXT YET" and its kin (the owner, 2026-12-31: Folded and Curtain in one, behind "a dimmed blur"): the set's drafts, their
+   grades and their foot (.base) lie behind dark glass from edge to edge, and RizzBot's call stands on it (.glass). A press takes the
+   glass away and nothing moves: the two always share one place, so the card is as tall as the taller one, and the call's small row
+   at the drafts' foot (.slim) has its room in both states. */
+.veil { --edge: 19px; display: grid; grid-template-columns: minmax(0, 1fr); margin: -6px; }
+/* (something stands under it: an answer to his words, a full meter, an error) */
+.veil.part { --edge: 19px 19px 0 0; margin-bottom: 0; }
+.veil > * { grid-area: 1 / 1; position: relative; }
+.base { display: flex; flex-direction: column; padding: 6px; }
+.veil.part > .base { padding-bottom: 0; }
+.base > .bar, .base > .slim { margin-top: auto; }
+/* HOW DARK the glass is, all of it: what it does to the drafts (one filter on one element, nothing behind the card is read), and its
+   own colour over them. What turns behind it stands still: each turn would blur the whole card again */
+.shut > .base { filter: blur(8px) saturate(.85) brightness(.45); clip-path: inset(0 round var(--edge)); }
+.glass { background: rgb(12 13 17 / .76); }
+.shut > .base .spin { animation: none; }
+/* HOW THE CALL STANDS on it, all of it (the markup: advice()): in the middle, its sign, the call, the reason, the button.
+   (first in the page, so a screen reader hears it first, and drawn last: no z-index here either) */
+.glass { order: 1; width: 0; min-width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px 28px; text-align: center; border-radius: var(--edge); cursor: pointer; user-select: none; -webkit-user-select: none; }
+.glass .sign-of svg { width: 32px; height: 32px; margin-bottom: 8px; }
+.glass .call { font-size: 22px; font-weight: 800; letter-spacing: -.015em; line-height: 1.2; color: #fff; }
+.glass .because { margin-top: 5px; font-size: 14.5px; line-height: 1.42; color: hsl(220 12% 84%); text-wrap: pretty; overflow-wrap: anywhere; }
+.see { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; margin-top: 14px; padding: 0 15px; border: 1px solid rgb(255 255 255 / .16); border-radius: 99px; background: rgb(255 255 255 / .09); color: #fff; font-size: 14px; font-weight: 600; line-height: 1; transition: background .15s; }
+.glass:hover .see { background: rgb(255 255 255 / .17); }
+.see svg { width: 15px; height: 15px; }
+/* the press: the glass goes in 0.14 s (and what it blurred stays inside the card until then) */
+.base { transition: filter .14s ease-out, clip-path .28s allow-discrete; }
+.shut > .base { transition: filter .14s ease-out; }
+.glass { transition: opacity .14s ease-out, visibility 0s; }
+.veil:not(.shut) > .glass { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .14s ease-out, visibility 0s .14s; }
+/* open: the call, small, at the drafts' foot, with the reason in one grey line as far as there is room (all of it on hover): a row of its own, or the end of "Worked for 14s" (under it where the two do not fit) */
+.slim { width: 0; min-width: 100%; display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 6px 0 0 8px; border-top: 1px solid rgb(255 255 255 / .07); font-size: 14px; font-weight: 700; }
+.slim svg { width: 17px; height: 17px; }
+.hide { min-height: 32px; margin-left: auto; flex: none; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: hsl(240 6% 66%); font-size: 13px; font-weight: 500; line-height: 1; transition: color .15s; }
+.hide:hover { color: #fff; }
+.hide[disabled] { color: hsl(240 6% 66% / .4); cursor: default; }
+/* (without a width of its own, so it never sends the row under "Worked for 14s"; a stub of a word or two is no reason) */
+.slim .why { container: why / inline-size; width: 0; min-width: 0; flex: 1 1 auto; font-size: 13px; font-weight: 400; color: hsl(240 6% 66%); }
+.slim .why span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container why (max-width: 70px) { .slim .why span { visibility: hidden; } }
+.veil .bar .top { flex-wrap: wrap; }
+.bar .slim { width: auto; min-width: 0; flex: 1 1 auto; justify-content: flex-end; gap: 6px; min-height: 28px; padding: 0; border: 0; font-size: 12.5px; }
+.bar .slim svg { width: 15px; height: 15px; }
+.bar .slim .why { font-size: 12.5px; }
+.bar .slim .hide { min-height: 28px; margin-left: 0; padding: 0 6px; font-size: 12.5px; }
 .err { margin: 0; padding: 6px 8px 2px; font-size: 12px; line-height: 1.4; color: #f87171; text-align: right; }
 /* a row in the card's place: Connect, Import. As tall with a spinner and words as with its button, so the row
    does not jump when a press turns it into one that works */
@@ -3968,9 +4076,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .line .stop:not([disabled]):hover, .lone .plans:hover { color: var(--ink); border-color: color-mix(in srgb, var(--ink) 28%, transparent); background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .line .stop:focus-visible, .lone .plans:focus-visible, .lone .cta:focus-visible { outline-color: var(--ink); }
 .track { width: 240px; max-width: 100%; height: 4px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 9%, transparent); overflow: hidden; }
-/* a new answer over the drafts on screen: the bar lies in the room the card has under its last line, so a run that
-   starts never makes the card taller */
-.card > .track { width: auto; height: 3px; margin: 2px 12px -5px; background: rgb(255 255 255 / .09); }
 .fill { border-radius: 999px; background: hsl(350 89% 60%); }
 ${FILL_CSS}
 ${GHOST_CSS}
@@ -4072,6 +4177,8 @@ ${GHOST_CSS}
 	var BEHIND_TRIES = 6;
 	var JUST_OPENED_MS = 2e3;
 	var NOTE_MS = 7e3;
+	var DOUBLE_MS = 600;
+	var LATE_STOP_MS = 600;
 	var DRAG_PX = 5;
 	var QUICK_PUTBACKS = 3;
 	var InChat = class {
@@ -4094,6 +4201,8 @@ ${GHOST_CSS}
 		};
 		cardKey = "";
 		openSet = null;
+		unveiled = new Set();
+		veiledAt = 0;
 		picked = null;
 		pace = "auto";
 		paceBtn = null;
@@ -4141,11 +4250,19 @@ ${GHOST_CSS}
 				if (!(at?.closest?.(".pop.tapped") ?? (at?.closest?.(".seat")?.nextElementSibling?.classList.contains("tapped") ? at : null))) this.setPop(null);
 			}, true);
 			this.cardWrap.addEventListener("click", (e) => {
+				if (Date.now() - this.veiledAt < DOUBLE_MS) {
+					e.preventDefault();
+					e.stopPropagation();
+					return;
+				}
 				if (!e.target?.closest?.(".pop.tapped")) return;
 				e.preventDefault();
 				e.stopPropagation();
 				this.setPop(null);
 			}, true);
+			this.cardWrap.addEventListener("keydown", (e) => {
+				if (e.repeat && (e.key === "Enter" || e.key === " ") && e.target?.closest?.(".see, .hide")) e.preventDefault();
+			});
 			this.doc.addEventListener("pointerdown", (e) => {
 				if (this.popKey && !e.composedPath().includes(this.cardHost)) this.setPop(null);
 			}, true);
@@ -4244,7 +4361,11 @@ ${GHOST_CSS}
 			const cardRoom = typeof c === "function" ? c() : c ?? "";
 			for (const wrap of [this.cardWrap, this.boxWrap]) {
 				if (font && wrap.style.getPropertyValue("--bub-font") !== font) wrap.style.setProperty("--bub-font", font);
-				if (cardRoom && wrap.style.getPropertyValue("--card-room") !== cardRoom) wrap.style.setProperty("--card-room", cardRoom);
+				if (cardRoom && wrap.style.getPropertyValue("--card-room") !== cardRoom) {
+					wrap.style.setProperty("--card-room", cardRoom);
+					const sides = cardRoom.trim().split(/\s+/);
+					wrap.style.setProperty("--card-under", sides[2] ?? sides[0]);
+				}
 				if (room && wrap.style.getPropertyValue("--box-room") !== room) wrap.style.setProperty("--box-room", room);
 			}
 			this.paint();
@@ -4364,13 +4485,22 @@ ${GHOST_CSS}
 				const grew = this.grow();
 				return this.face() || grew;
 			});
+			this.saidAnew();
+		}
+		buttonSays = false;
+		stopOf = null;
+		stopGone = null;
+		saidAnew() {
+			if (!!this.asking() !== this.buttonSays) this.draw();
 		}
 		draw() {
 			const parts = this.page.spot();
 			const stick = this.page.atFoot(parts?.scroller ?? null);
 			const msgs = parts && hasQuotes(this.wordsShown()) ? this.page.messages() : [];
+			this.buttonSays = !!this.asking();
 			const key = signatureOf([
 				this.view.card,
+				this.buttonSays,
 				this.cardError,
 				this.view.card.kind === "drafts" && this.openSet === this.view.card.drafts.id,
 				this.picked?.set ?? "",
@@ -4380,16 +4510,26 @@ ${GHOST_CSS}
 			]);
 			const rebuilt = key !== this.cardKey;
 			let from = null;
+			let stood = null;
 			if (rebuilt) {
 				this.cardKey = key;
 				this.dress();
-				from = this.view.card.kind === "drafts" && this.drawnFor === this.match ? ghostsIn(this.cardWrap) : null;
+				const same = this.drawnFor === this.match;
+				const now = this.view.card;
+				const back = same && now.kind === "drafts" && now.drafts.id === this.tookSet;
+				from = same && now.kind === "drafts" && !back ? ghostsIn(this.cardWrap) : null;
+				const again = now.kind === "drafting" ? now.again : void 0;
+				this.room = !same || !again ? null : this.tookSet ? this.room : this.drawnSet ? roomIn(this.cardWrap) : null;
+				if (this.room && !this.tookSet) stood = this.cardWrap.querySelector(".card").getBoundingClientRect().top;
+				this.tookSet = again?.set ?? null;
+				if (!same || now.kind !== "drafts" && !this.empties(now)) this.least = 0;
+				const at = this.cardFocus()?.matches(".see, .hide") ? this.drawnSet : null;
 				this.cardWrap.textContent = "";
 				const card = this.buildCard(this.view.card, msgs);
 				const v = this.view.card;
-				const kind = (v.kind === "importing" || v.kind === "drafting") && v.wait && !v.wait.asked ? "ghosts" : v.kind === "import" || v.kind === "importing" || v.kind === "drafting" || v.kind === "busy" ? "row" : v.kind;
+				const kind = this.empties(v) ? "ghosts" : v.kind === "import" || v.kind === "importing" || v.kind === "drafting" || v.kind === "busy" ? "row" : v.kind;
 				const shown = v.kind === "none" ? "" : `${this.match}|${kind}|${v.kind === "drafts" ? v.drafts.id : v.kind === "said" ? v.said.at : ""}`;
-				if (card && shown !== this.cardShown && !from) {
+				if (card && shown !== this.cardShown && !from && !back && !(same && again)) {
 					card.classList.add("enter");
 					card.addEventListener("animationend", (e) => {
 						if (e.target === card) card.classList.remove("enter");
@@ -4397,17 +4537,44 @@ ${GHOST_CSS}
 				}
 				this.cardShown = shown;
 				this.drawnFor = this.match;
+				this.drawnSet = v.kind === "drafts" ? v.drafts.id : null;
+				if (card && this.least) card.style.minHeight = `${this.least}px`;
 				if (card) this.cardWrap.appendChild(card);
 				onClock(this.cardWrap);
+				if (at && at === this.drawnSet) this.cardWrap.querySelector(".shut .see, .veil:not(.shut) .hide")?.focus({ preventScroll: true });
 				if (this.cardHost.isConnected) this.entranceOver();
 			}
 			const boxMoved = this.face();
 			this.place();
+			if (rebuilt) this.keep(parts);
 			this.settle();
 			if ((rebuilt || boxMoved) && stick && parts?.scroller) this.toFoot(parts.scroller);
-			if (from) turnGhosts(this.win, this.cardWrap, from);
+			const up = stood === null ? 0 : stood - (this.cardWrap.querySelector(".card.working")?.getBoundingClientRect().top ?? stood);
+			if (up > 0) this.cardWrap.querySelector(".card").animate?.([{ transform: `translateY(${up}px)` }, { transform: "none" }], {
+				duration: 200,
+				easing: "cubic-bezier(.3, .7, .2, 1)"
+			});
+			if (from && !glassFrom(this.cardWrap, from)) turnGhosts(this.win, this.cardWrap, from);
 		}
 		drawnFor = null;
+		drawnSet = null;
+		tookSet = null;
+		room = null;
+		least = 0;
+		keep(parts) {
+			const block = this.cardWrap.querySelector(".block");
+			const all = block?.querySelector(".ghosts");
+			if (!block || !all || !parts || !this.cardHost.isConnected) return;
+			const look = this.win.getComputedStyle(block);
+			const round = Number.parseFloat(look.paddingTop) + Number.parseFloat(look.paddingBottom) || 0;
+			const tall = block.querySelector(".card").getBoundingClientRect().height;
+			const shows = (this.boxHost.isConnected ? this.boxHost : parts.row).getBoundingClientRect().top - (parts.scroller?.getBoundingClientRect().top ?? 0) - 24;
+			this.least = Math.max(0, Math.min(Math.max(this.least, Math.max(tall, usualRoom(all)) + round), shows));
+			if (this.least) block.style.minHeight = `${this.least}px`;
+		}
+		empties(v) {
+			return (v.kind === "importing" || v.kind === "drafting") && (v.wait ? !v.wait.asked : v.kind === "drafting" && !!v.again);
+		}
 		wordsShown() {
 			const v = this.view.card;
 			if (v.kind === "said") return v.said.words;
@@ -4435,11 +4602,11 @@ ${GHOST_CSS}
 			if (v.kind === "none") return null;
 			const block = this.el("div", "block");
 			if (v.kind === "drafting" || v.kind === "importing" || v.kind === "busy") {
-				const words = this.el("span", void 0, v.kind === "drafting" ? v.stage ?? "Writing your drafts" : v.kind === "busy" ? v.say : v.say ?? `Importing ${v.name}`);
+				const words = this.el("span", "say", v.kind === "drafting" ? v.stage ?? "Writing your drafts" : v.kind === "busy" ? v.say : v.say ?? `Importing ${v.name}`);
 				words.setAttribute("role", "status");
 				const stop = v.kind === "drafting" && v.stop ? this.stopButton(v.stopping) : null;
-				if (v.kind !== "busy" && v.wait && !v.wait.asked) {
-					block.append(this.emptyDrafts(v.wait, words, stop));
+				if (v.kind !== "busy" && this.empties(v)) {
+					block.append(this.emptyDrafts(v.wait, words, stop, v.kind === "drafting" ? v.again?.lines : void 0));
 					return block;
 				}
 				const w = this.el("div", "working line");
@@ -4463,8 +4630,10 @@ ${GHOST_CSS}
 			}
 			if (v.kind === "said") {
 				const card = this.el("div", "card said");
-				card.append(this.talk(v.said.ask, v.said.words, msgs, v.working ? this.side(v.working) : null));
+				card.append(this.talk(v.said.ask, v.said.words, msgs));
 				if (this.cardError) card.append(this.el("p", "err", this.cardError));
+				card.lastElementChild.classList.add("last");
+				if (v.working) card.append(this.edge(this.side(v.working)));
 				block.append(card);
 				return block;
 			}
@@ -4487,17 +4656,22 @@ ${GHOST_CSS}
 			}
 			const d = v.drafts;
 			const card = this.el("div", "card");
-			if (d.hold) card.append(this.holdRow(d.hold));
-			const pending = !d.grading ? null : v.wait ? "cut" : "grading";
+			const set = d.hold ? this.el("div", "base") : card;
+			const veil = d.hold ? this.veil(d.id, d.hold, set, this.unveiled.has(d.id) || !!v.sending) : null;
+			const slim = d.hold ? this.slimCall(d.id, d.hold, !!v.sending) : null;
+			if (veil) card.append(veil);
+			const pending = !d.grading ? null : v.asking ? "cut" : "grading";
 			const texts = !v.sending && d.move?.to === "text" && this.on.onText ? this.pickedLine(d) : null;
-			if (d.move?.to === "other" && this.on.onText) card.append(this.el("p", "sign", "These are for the other app she gave you."));
-			d.lines.forEach((line) => card.append(this.row(d, line, v.sending, pending, texts)));
-			if (texts) card.append(...this.textFoot(d, texts, !!v.staying));
-			const side = v.sending ? `${v.sending.typed ? "typing" : "sending"} ${Math.min(v.sending.done + 1, v.sending.of)} of ${v.sending.of}` : v.working ? v.working : pending === "grading" && !d.lines.every((l) => l.grade) ? "grading" : null;
-			const sideEl = () => this.side(side, v.sending ? v.sending.typed ? this.sendStop(!!v.sending.stopping) : null : v.stop ? this.stopButton(v.stopping) : null);
+			if (d.move?.to === "other" && this.on.onText) set.append(this.el("p", "sign", "These are for the other app she gave you."));
+			d.lines.forEach((line) => set.append(this.row(d, line, v.sending, pending, texts)));
+			if (texts) set.append(...this.textFoot(d, texts, !!v.staying));
+			const words = v.sending ? `${v.sending.typed ? "typing" : "sending"} ${Math.min(v.sending.done + 1, v.sending.of)} of ${v.sending.of}` : this.asking() ? null : v.working;
+			const side = words && this.side(words, v.sending ? v.sending.typed ? this.sendStop(!!v.sending.stopping) : null : v.stop ? this.stopButton(v.stopping) : null);
 			const said = v.said;
-			if (d.ask && !said) card.append(this.talk(d.ask, d.words, msgs, side ? sideEl() : null));
-			else if (d.words) {
+			if (d.ask && !said) {
+				if (slim) set.append(slim);
+				card.append(this.talk(d.ask, d.words, msgs));
+			} else if (d.words) {
 				const open = this.openSet === d.id;
 				const bar = this.el("div", "bar");
 				bar.setAttribute("data-open", open ? "1" : "0");
@@ -4509,17 +4683,12 @@ ${GHOST_CSS}
 				lab.setAttribute("aria-expanded", String(open));
 				lab.append(this.doc.createTextNode(workedWords(d.worked)), this.icon("right"));
 				top.append(lab);
-				if (side && !said) top.append(sideEl());
+				if (slim) top.append(slim);
 				bar.append(top);
 				if (open) bar.append(this.words(this.el("div", "full"), d.words, msgs));
-				card.append(bar);
-			} else if (side && !said) {
-				const foot = this.el("div", "foot");
-				foot.append(sideEl());
-				card.append(foot);
-			}
-			if (v.wait) card.append(this.track(v.wait, side ?? "Writing your drafts"));
-			if (said) card.append(this.talk(said.ask, said.words, msgs, side ? sideEl() : null));
+				set.append(bar);
+			} else if (slim) set.append(slim);
+			if (said) card.append(this.talk(said.ask, said.words, msgs));
 			if (v.full) {
 				const foot = this.el("div", "meterfoot");
 				foot.append(this.el("span", "say", v.full.sentence));
@@ -4528,16 +4697,74 @@ ${GHOST_CSS}
 				card.append(foot);
 			}
 			if (this.cardError) card.append(this.el("p", "err", this.cardError));
+			if (veil?.nextElementSibling) veil.classList.add("part");
+			const last = card.lastElementChild === veil ? set.lastElementChild : card.lastElementChild;
+			if (last && !last.matches(".rowd") && !(last.matches(".bar[data-open=\"0\"]") && !slim)) last.classList.add("last");
+			if (side) card.append(this.edge(side));
 			block.append(card);
 			return block;
 		}
+		veil(id, h, base, open) {
+			const veil = this.el("div", open ? "veil" : "veil shut");
+			base.toggleAttribute("inert", !open);
+			const glass = this.advice(h);
+			glass.addEventListener("click", () => this.unveil(id, true));
+			veil.append(glass, base);
+			return veil;
+		}
+		advice(h) {
+			const { icon, tone } = HOLD$1[h.kind];
+			const glass = this.el("div", "glass");
+			const sign = this.icon(icon, "sign-of");
+			sign.style.color = `hsl(${tone})`;
+			glass.append(sign, this.el("div", "call", h.title));
+			if (h.why) glass.append(this.el("div", "because", h.why));
+			const see = this.button("see", "Show drafts", () => {});
+			see.setAttribute("aria-expanded", "false");
+			see.append(this.doc.createTextNode("Show drafts"), this.icon("chev"));
+			glass.append(see);
+			return glass;
+		}
+		slimCall(id, h, sending) {
+			const { icon, tone } = HOLD$1[h.kind];
+			const slim = this.el("div", "slim");
+			slim.style.color = `hsl(${tone})`;
+			const hide = this.button("hide", "Hide drafts", () => this.unveil(id, false));
+			hide.setAttribute("aria-expanded", "true");
+			hide.textContent = "Hide drafts";
+			hide.title = "Hide drafts";
+			hide.disabled = sending;
+			const why = this.el("span", "why");
+			why.append(this.el("span", void 0, h.why));
+			if (h.why) slim.title = h.why;
+			slim.append(this.icon(icon), this.el("span", "call", h.title), why, hide);
+			return slim;
+		}
+		unveil(id, open) {
+			const veil = this.cardWrap.querySelector(".veil");
+			if (!veil || this.drawnSet !== id) return;
+			if (open) this.unveiled.add(id);
+			else this.unveiled.delete(id);
+			this.veiledAt = Date.now();
+			this.setPop(null);
+			const had = this.cardFocus()?.matches(".see, .hide");
+			veil.classList.toggle("shut", !open);
+			veil.querySelector(".base").toggleAttribute("inert", !open);
+			onClock(veil);
+			if (had) veil.querySelector(open ? ".hide" : ".see").focus({ preventScroll: true });
+		}
 		side(words, stop = null) {
 			const s = this.el("span", "side");
-			s.append(this.spinner(), this.doc.createTextNode(words));
+			s.append(this.spinner(), typeof words === "string" ? this.el("span", "say", words) : words);
 			if (stop) s.append(stop);
 			return s;
 		}
-		emptyDrafts(wait, words, stop) {
+		edge(side) {
+			const edge = this.el("div", "edge");
+			edge.append(side);
+			return edge;
+		}
+		emptyDrafts(wait, words, stop, most) {
 			const card = this.el("div", "card working");
 			const all = ghosts(this.doc, wait, (bubble) => {
 				const row = this.el("div", "rowg");
@@ -4549,17 +4776,13 @@ ${GHOST_CSS}
 				bubs.append(bubble);
 				row.append(ctl, bubs, this.el("span", "seat"));
 				return row;
-			});
+			}, most);
 			all.setAttribute("role", "progressbar");
 			all.setAttribute("aria-label", words.textContent);
-			const foot = this.el("div", "bar");
-			const top = this.el("div", "top");
-			const side = this.el("span", "side what");
-			side.append(this.spinner(), words);
-			if (stop) side.append(stop);
-			top.append(side);
-			foot.append(top);
-			card.append(all, foot);
+			const side = this.side(words, stop);
+			side.classList.add("what");
+			card.append(all, this.edge(side));
+			if (this.room) standIn(card, all, this.room);
 			return card;
 		}
 		track(wait, words) {
@@ -4577,7 +4800,7 @@ ${GHOST_CSS}
 			a.rel = "noopener";
 			return a;
 		}
-		talk(ask, words, msgs, side) {
+		talk(ask, words, msgs) {
 			const talk = this.el("div", "talk");
 			if (ask) talk.append(this.el("div", "mine", ask));
 			if (words) {
@@ -4585,7 +4808,6 @@ ${GHOST_CSS}
 				ans.append(this.mark(), this.words(this.el("div"), words, msgs));
 				talk.append(ans);
 			}
-			if (side) talk.append(side);
 			return talk;
 		}
 		stopButton(stopping) {
@@ -4613,20 +4835,6 @@ ${GHOST_CSS}
 				b.append(this.spinner());
 			} else b.textContent = "Stop";
 			return b;
-		}
-		holdRow(h) {
-			const { icon, tone } = HOLD$1[h.kind];
-			const row = this.el("div", "hold");
-			const hi = this.icon(icon, "hi");
-			hi.style.color = `hsl(${tone})`;
-			const hb = this.el("div", "hb");
-			const call = this.el("span", "call", h.title.toLowerCase());
-			call.style.color = `hsl(${tone})`;
-			call.style.borderColor = `hsl(${tone} / 0.65)`;
-			hb.append(call);
-			if (h.why) hb.append(this.el("span", "because", h.why));
-			row.append(hi, hb);
-			return row;
 		}
 		pickedLine(d) {
 			return this.picked?.set === d.id && d.lines.find((l) => l.index === this.picked.line) || d.lines[0];
@@ -4688,32 +4896,28 @@ ${GHOST_CSS}
 			row.append(ctl, bubs);
 			if (line.grade) {
 				const hex = CHESS_HEX[line.grade.rating] ?? "#a1a1aa";
-				const key = `${d.id}:${line.index}`;
-				const seat = this.hoverOnly(this.button("seat", line.grade.word, () => {}), key);
 				const img = this.el("img");
 				img.src = CHESS_ICON[line.grade.rating] ?? "";
 				img.alt = line.grade.word;
 				img.style.filter = `drop-shadow(0 0 6px ${hex}55)`;
-				seat.append(img);
-				const pop = this.el("div", this.popKey === key ? "pop tapped" : "pop");
-				pop.setAttribute("data-pop", key);
-				pop.setAttribute("role", "tooltip");
-				const p = this.el("p");
-				const b = this.el("b", void 0, `${line.grade.word}.`);
-				b.style.color = hex;
-				p.append(b);
-				if (line.grade.we) p.append(this.doc.createTextNode(` ${line.grade.we}`));
-				pop.append(p);
-				row.append(seat, pop);
-			} else if (pending) {
-				const seat = this.el("span", "seat");
-				if (pending === "grading") {
-					seat.title = "grading";
-					seat.append(this.spinner());
-				}
-				row.append(seat);
-			}
+				row.append(...this.gradeSeat(`${d.id}:${line.index}`, img, line.grade.word, line.grade.we, hex));
+			} else if (pending === "grading") row.append(...this.gradeSeat(`${d.id}:${line.index}`, this.spinner(), "Grading", "RizzBot is checking this draft."));
+			else if (pending) row.append(this.el("span", "seat"));
 			return row;
+		}
+		gradeSeat(key, mark, word, about, hex = "inherit") {
+			const seat = this.hoverOnly(this.button("seat", word, () => {}), key);
+			seat.append(mark);
+			const pop = this.el("div", this.popKey === key ? "pop tapped" : "pop");
+			pop.setAttribute("data-pop", key);
+			pop.setAttribute("role", "tooltip");
+			const p = this.el("p");
+			const b = this.el("b", void 0, `${word}.`);
+			b.style.color = hex;
+			p.append(b);
+			if (about) p.append(this.doc.createTextNode(` ${about}`));
+			pop.append(p);
+			return [seat, pop];
 		}
 		hoverOnly(b, key) {
 			b.addEventListener("pointerenter", (e) => b.classList.toggle("touch", e.pointerType === "touch" || e.pointerType === "pen"));
@@ -4743,6 +4947,7 @@ ${GHOST_CSS}
 					const grew = this.grow();
 					return this.face() || grew;
 				});
+				this.saidAnew();
 			});
 			this.cbox = box;
 			r1.append(this.spinner(), ta);
@@ -4819,10 +5024,20 @@ ${GHOST_CSS}
 			const b = this.view.box;
 			return b.busy && !(b.over && has);
 		}
+		asking() {
+			const v = this.view.card;
+			return v.kind === "drafts" && v.asking && v.stop && this.view.box.show && this.on.onStop && !this.field?.value.trim() ? {
+				words: v.working ?? "Thinking it over",
+				stopping: v.stopping
+			} : null;
+		}
 		press() {
 			if (!this.field) return;
 			const text = this.field.value.trim();
-			if (this.waits(!!text)) return;
+			const asking = this.asking();
+			if (asking) return asking.stopping ? void 0 : this.on.onStop();
+			const gone = this.stopGone;
+			if (this.waits(!!text) || !text && gone && gone.chat === this.match && Date.now() - gone.at < LATE_STOP_MS) return;
 			if (text) this.on.onAsk(text);
 			else this.on.onSuggest();
 		}
@@ -4834,6 +5049,13 @@ ${GHOST_CSS}
 			}
 			this.menu.setAttribute("data-open", open ? "1" : "0");
 			this.more.setAttribute("aria-expanded", String(open));
+		}
+		cardFocus() {
+			try {
+				return this.cardWrap.getRootNode().activeElement;
+			} catch {
+				return null;
+			}
 		}
 		boxFocused() {
 			try {
@@ -4908,9 +5130,10 @@ ${GHOST_CSS}
 			if (!ta) return;
 			const { card } = this.view;
 			const sending = card.kind === "drafts" ? card.sending : null;
+			const asking = this.asking();
 			const short = this.boxWidth > 0 && this.boxWidth < SENDING_ROOM;
 			const way = sending?.typed ? "Typing" : "Sending";
-			const words = sending ? short ? `${way}. Stay in this chat.` : `${way} to her on ${this.page.name}. Stay in this chat until it is sent.` : this.page.boxHint ?? "Ask anything, or tweak a line";
+			const words = sending ? short ? `${way}. Stay in this chat.` : `${way} to her on ${this.page.name}. Stay in this chat until it is sent.` : asking ? asking.words : this.page.boxHint ?? "Ask anything, or tweak a line";
 			if (ta.placeholder !== words) ta.placeholder = words;
 		}
 		face() {
@@ -4920,16 +5143,24 @@ ${GHOST_CSS}
 			const going = this.view.card.kind === "drafts" && !!this.view.card.sending;
 			if (this.field.disabled !== going) this.field.disabled = going;
 			const has = !!this.field.value.trim();
-			const waits = this.waits(has);
+			const asking = this.asking();
+			if (!asking && this.stopOf) this.stopGone = {
+				chat: this.stopOf,
+				at: Date.now()
+			};
+			this.stopOf = asking && !asking.stopping ? this.match : null;
+			const waits = asking ? asking.stopping : this.waits(has);
 			const over = busy && !waits;
-			const reroll = this.view.card.kind === "drafts";
-			const word = pressWord(this.view.card.kind);
-			const face = waits ? "busy" : has ? "send" : reroll ? "reroll" : "suggest";
-			const about = reroll ? "Reroll: three new drafts" : "Suggest the next line";
+			const { card } = this.view;
+			const reroll = card.kind === "drafts" || card.kind === "drafting" && !!card.again;
+			const word = reroll ? "Reroll" : "Suggest";
+			const face = waits ? "busy" : has ? "send" : asking ? "stop" : reroll ? "reroll" : "suggest";
+			const about = asking ? waits ? "Stopping" : `${asking.words}. Press to stop` : reroll ? "Reroll: three new drafts" : "Suggest the next line";
 			if (sug.getAttribute("data-face") !== face) {
 				sug.setAttribute("data-face", face);
 				sug.textContent = "";
 				if (waits) sug.append(this.spinner());
+				else if (asking) sug.append(this.spinner(), this.el("span", void 0, "Stop"));
 				else if (has) sug.append(this.icon("up", "up"), this.el("span", void 0, "Send"));
 				else sug.append(this.icon(reroll ? "retry" : "spark"), this.el("span", void 0, word));
 			}
@@ -5056,6 +5287,7 @@ ${GHOST_CSS}
 				this.footFor = null;
 			}
 			if (this.runBehind(parts)) pull = true;
+			if (moved) this.keep(parts);
 			this.settle();
 			if (moved) this.paint();
 			if (moved && this.cardHost.isConnected) this.entranceOver();
@@ -5305,9 +5537,6 @@ ${GHOST_CSS}
 			this.place();
 		}
 	};
-	function pressWord(kind) {
-		return kind === "drafts" ? "Reroll" : "Suggest";
-	}
 	function workedWords(seconds) {
 		if (!seconds || seconds < 1) return "Why these";
 		if (seconds < 60) return `Worked for ${seconds}s`;
@@ -8494,6 +8723,11 @@ ${GHOST_CSS}
 			act: "none",
 			title: "Bringing your newest messages to RizzBot."
 		};
+		if (s.auto?.kind === "full" && s.behind.kind !== "same") return {
+			label: "Not synced, limit reached",
+			act: "sync",
+			title: s.auto.sentence
+		};
 		if (s.behind.kind === "new") return {
 			label: syncLabel(s.behind),
 			act: "sync",
@@ -10365,10 +10599,10 @@ ${GHOST_CSS}
 			host.del(heldKey(urlId));
 			for (const a of dm.thread(urlId)?.aliases ?? [urlId]) ui?.synced(a, idsIn(chat));
 		}
-		function park(urlId, state, newest, retry = false) {
+		function park(urlId, state, newest, retry = false, until = null) {
 			const was = parkedOf(urlId);
 			const tries = retry ? was && was.newest === newest && was.retryAt > 0 ? was.tries + 1 : 0 : 0;
-			const wait = Math.min(timing$1.autoRetryMs * 2 ** tries, 6e5);
+			const wait = until ? Math.max(Date.parse(until) - Date.now(), timing$1.autoRetryMs) : Math.min(timing$1.autoRetryMs * 2 ** tries, 6e5);
 			const th = dm.thread(urlId);
 			const held = th ? messagesOf(th).length : 0;
 			host.set(heldKey(urlId), {
@@ -10459,6 +10693,15 @@ ${GHOST_CSS}
 					const waits = refused ? waitingOf(refused) : null;
 					if (waits) return parked(waits);
 					if (notHers(e)) return untie(urlId);
+					if (e instanceof ApiError && e.status === 402) {
+						park(urlId, {
+							kind: "full",
+							sentence: e.message
+						}, newest, true, fullMeterOf(e)?.resetsAt ?? null);
+						const now = threadFromPath(win.location.pathname);
+						if (pressed && !held && !!now && keyOf(now) === urlId) fullCard(e);
+						return "full";
+					}
 					return parked({ kind: "stuck" }, down(e));
 				}
 				if (!answer) return parked({ kind: "stuck" });
@@ -10473,6 +10716,18 @@ ${GHOST_CSS}
 				dropLock(urlId);
 				refresh();
 			}
+		}
+		function fullCard(e) {
+			const plan = planLinkFor(e, createApi(host).origin);
+			held = true;
+			panel.show({
+				kind: "card",
+				icon: "warn",
+				title: "Chat not synced",
+				text: ["New photos or reels came in, and RizzBot can't look at them now.", e.message],
+				...plan ? { link: plan } : {},
+				onClose: release
+			});
 		}
 		const reviewAsked = new Map();
 		async function reviewLanded() {
