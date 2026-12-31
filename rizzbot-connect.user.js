@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.35.0
+// @version      1.36.0
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -1852,6 +1852,66 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			if (search) search.focus();
 		}
 	};
+	var SHARE = .6;
+	var SPAN = 10;
+	SHARE * SPAN;
+	var POINTS = [
+		0,
+		.5,
+		1,
+		1.5,
+		2,
+		3,
+		4,
+		5,
+		6.5,
+		8,
+		10,
+		12.5,
+		15,
+		18,
+		22,
+		27,
+		33,
+		40,
+		50,
+		65,
+		80,
+		100
+	];
+	function fillAt(ms, usualMs) {
+		return 1 - Math.exp(-Math.max(0, ms) / (Math.max(1, usualMs) * SHARE));
+	}
+	function sinceFor(full, usualMs, now = Date.now()) {
+		return Math.round(now + Math.log(1 - Math.min(.999, full)) * Math.max(1, usualMs) * SHARE);
+	}
+	var curveFrames = (name, draw) => `@keyframes ${name} { ${POINTS.map((x) => `${x}% { ${draw(1 - Math.exp(-x / 100 * SPAN))}; }`).join(" ")} }`;
+	var FILL_CSS = `
+.fill { position: relative; overflow: hidden; width: 100%; height: 100%; transform-origin: 0 50%; animation: rzfill calc(var(--usual) * 6) linear var(--since) both; }
+.fill::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / .34) 50%, transparent 70%); animation: rzlight 1.8s linear var(--since) infinite; }
+${curveFrames("rzfill", (k) => `transform: scaleX(${k.toFixed(4)})`)}
+@keyframes rzlight { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+`;
+	var waits = new WeakMap();
+	var waitOf = (el) => waits.get(el) ?? null;
+	function byWait(el, wait, now = Date.now()) {
+		el.style.setProperty("--usual", `${Math.round(wait.usualMs)}ms`);
+		waits.set(el, wait);
+		toClock(el, now);
+	}
+	function bar(doc, wait, now = Date.now()) {
+		const fill = doc.createElement("div");
+		fill.className = "fill";
+		byWait(fill, wait, now);
+		return fill;
+	}
+	function toClock(el, now) {
+		const wait = waits.get(el);
+		el.style.setProperty("--since", `${-Math.round(wait ? Math.max(0, now - wait.since) : now % 1e3)}ms`);
+	}
+	function onClock(root, now = Date.now()) {
+		for (const el of Array.from(root.querySelectorAll(".fill, .ghosts, .spin"))) toClock(el, now);
+	}
 	function readFullMeter(v) {
 		if (!v || typeof v !== "object") return null;
 		const o = v;
@@ -1944,6 +2004,30 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		return "gm_conv" in who && who.gm_number ? { "x-pl-number": who.gm_number } : void 0;
 	}
 	var str$4 = (v) => typeof v === "string" && v.trim() ? v : null;
+	var ms = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+	var past = (at) => Math.min(at, Date.now());
+	var writes = (a) => a.job ? a.job.writing : a.drafting;
+	var says = (a) => signatureOf({
+		...a,
+		draftInMs: null,
+		job: a.job && {
+			...a.job,
+			elapsedMs: 0
+		}
+	});
+	function readJob(v, drafting, lines) {
+		if (!v || typeof v !== "object") return null;
+		const j = v;
+		return {
+			stage: str$4(j.stage)?.trim() ?? null,
+			look: j.look === "draft" || j.look === "import" || j.look === "other" ? j.look : drafting ? "draft" : "other",
+			elapsedMs: ms(j.elapsed_ms) ?? 0,
+			usualMs: ms(j.usual_ms) || draftTiming.usualMs,
+			writing: typeof j.writing === "boolean" ? j.writing : drafting && !lines,
+			stop: typeof j.stop === "boolean" ? j.stop : drafting,
+			asked: j.asked === true
+		};
+	}
 	function readGrade(v) {
 		const g = v;
 		const g2 = g;
@@ -1990,7 +2074,6 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				graded: d.graded === true || lines.some((l) => l.grade)
 			};
 		}
-		const j = r.job;
 		const sd = r.said;
 		const fl = r.failed;
 		const failedWhy = girl && fl ? str$4(fl.why)?.trim() : null;
@@ -2006,13 +2089,15 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			} : null,
 			drafting: r.drafting === true,
 			lastFrom: r.last_from === "him" || r.last_from === "her" ? r.last_from : null,
+			lastAt: typeof r.last_at === "string" && Number.isFinite(Date.parse(r.last_at)) ? Date.parse(r.last_at) : null,
 			app: str$4(r.app)?.trim() ?? null,
 			failed: failedWhy ? {
 				at: str$4(fl.at) ?? "",
 				why: failedWhy
 			} : null,
 			fullMeter: girl ? readFullMeter(r.full_meter) : null,
-			job: j && typeof j === "object" ? { stage: str$4(j.stage)?.trim() ?? null } : null
+			job: readJob(r.job, r.drafting === true, !!drafts),
+			draftInMs: girl ? ms(r.draft_in_ms) : null
 		};
 	}
 	function whoBody(who) {
@@ -2022,7 +2107,10 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 	}
 	var readStarted = (r) => {
 		const o = r ?? {};
-		return o.started === true ? { started: true } : {
+		return o.started === true ? {
+			started: true,
+			joined: o.joined === true
+		} : {
 			started: false,
 			why: str$4(o.why) ?? "busy"
 		};
@@ -2139,9 +2227,31 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			put
 		};
 	}
-	var GRADE_POLL_MS = 4e3;
+	var pressTiming = {
+		maxMs: 24e4,
+		gapMs: 1e3
+	};
+	async function pressUntilFree(win, press, off) {
+		for (const until = Date.now() + pressTiming.maxMs;;) {
+			if (off()) return null;
+			const r = await press();
+			if (r.started) return r;
+			if (off()) return null;
+			if (r.why !== "busy" || Date.now() >= until) return r;
+			await new Promise((done) => win.setTimeout(done, pressTiming.gapMs));
+		}
+	}
 	var draftTiming = {
 		pollMs: 3e3,
+		soonMs: 700,
+		nearMs: 250,
+		dueShare: .65,
+		nearShare: 1.5,
+		lateMs: 15e3,
+		usualMs: 3100,
+		gradeMs: 4200,
+		aroundMs: 600,
+		slackMs: 350,
 		followMaxMs: 9e5,
 		graceMs: 2e4
 	};
@@ -2156,7 +2266,10 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		gradeSince = new Map();
 		queued = new Map();
 		expecting = new Map();
-		draftSince = new Map();
+		runSince = new Map();
+		waits = new Map();
+		pressed = new Set();
+		usualMs = draftTiming.usualMs;
 		tried = new Map();
 		times = new WeakMap();
 		moments = 0;
@@ -2179,15 +2292,18 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		landedAt(answer) {
 			return this.times.get(answer)?.landed ?? null;
 		}
-		expect(key, who) {
+		expect(key, who, joined = false) {
 			const had = this.answers.get(key);
 			this.expecting.set(key, {
 				before: had ? had.answer.drafts?.id ?? null : this.forgotten.get(key) ?? null,
+				failed: had?.answer.failed?.at ?? null,
 				at: Date.now(),
 				from: this.moment(),
-				seen: false
+				seen: false,
+				joined
 			});
-			this.draftSince.delete(key);
+			this.runSince.delete(key);
+			this.pressed.delete(key);
 			this.refresh(key, who, true);
 		}
 		runOver(key, who, why) {
@@ -2205,8 +2321,9 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			const had = this.answers.get(key);
 			if (had) this.forgotten.set(key, had.answer.drafts?.id ?? null);
 			this.answers.delete(key);
-			if (had?.answer.drafting && !this.expecting.has(key)) this.expecting.set(key, {
+			if (had && writes(had.answer) && !this.expecting.has(key)) this.expecting.set(key, {
 				before: had.answer.drafts?.id ?? null,
+				failed: null,
 				at: Date.now(),
 				from: 0,
 				seen: true
@@ -2234,19 +2351,51 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				w.done(answer);
 			}
 		}
+		clear() {
+			for (const t of this.gradeTimers.values()) this.win.clearTimeout(t);
+			for (const m of [
+				this.answers,
+				this.gradeTimers,
+				this.gradeSince,
+				this.queued,
+				this.expecting,
+				this.runSince,
+				this.waits,
+				this.tried,
+				this.forgotten
+			]) m.clear();
+			this.pressed.clear();
+			this.epoch++;
+			for (const w of this.waiting.splice(0)) w.done(null);
+		}
+		epoch = 0;
 		heard(key, answer, asked) {
 			const e = this.expecting.get(key);
 			if (!e || asked < e.from) return;
-			if (answer.drafting) e.seen = true;
-			else if (e.seen) this.expecting.delete(key);
+			if (writes(answer)) {
+				if (answer.job && !e.seen) this.pace(key, answer.job);
+				e.seen = true;
+			} else if (e.seen || e.joined || answer.job || answer.failed && answer.failed.at !== e.failed) this.expecting.delete(key);
+		}
+		pace(key, job) {
+			const w = this.waits.get(key);
+			const usualMs = job.usualMs + draftTiming.aroundMs;
+			if (!w || Math.abs(usualMs - w.usualMs) <= w.usualMs / 4) return;
+			const full = Math.max(fillAt(Date.now() - w.since, w.usualMs), fillAt(job.elapsedMs, usualMs));
+			this.waits.set(key, {
+				...w,
+				since: sinceFor(full, usualMs),
+				usualMs
+			});
 		}
 		expected(key) {
 			const e = this.expecting.get(key);
 			if (!e) return false;
+			e.at = past(e.at);
 			const had = this.answers.get(key);
 			const a = had?.answer;
 			const landed = !!a?.drafts && a.drafts.id !== e.before;
-			const saidNo = !!had && had.at - e.at > draftTiming.graceMs && !a?.drafting;
+			const saidNo = !!had && past(had.at) - e.at > draftTiming.graceMs && !a?.drafting;
 			if (landed || saidNo || Date.now() - e.at > draftTiming.followMaxMs) {
 				this.expecting.delete(key);
 				return false;
@@ -2256,7 +2405,45 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 		drafting(key) {
 			if (this.expected(key)) return true;
 			const a = this.answers.get(key)?.answer;
-			return !!a?.girl && !a.drafts && a.drafting;
+			return !!a?.girl && (a.job ? a.job.writing : a.draftInMs === 0 || a.drafting && !a.drafts);
+		}
+		begin(key, { usualMs, asked } = {}) {
+			this.waits.set(key, {
+				since: Date.now(),
+				usualMs: usualMs ?? this.usualMs + draftTiming.aroundMs,
+				...asked ? { asked } : {}
+			});
+			this.pressed.add(key);
+		}
+		wait(key, on = this.drafting(key)) {
+			if (!on) {
+				this.waits.delete(key);
+				this.pressed.delete(key);
+				return null;
+			}
+			const had = this.waits.get(key);
+			if (had) had.since = past(had.since);
+			if (had) return had;
+			const read = this.answers.get(key);
+			const job = read?.answer.job;
+			const wait = job?.writing ? {
+				since: past(read.at) - job.elapsedMs,
+				usualMs: job.usualMs + draftTiming.aroundMs,
+				...job.asked ? { asked: true } : {}
+			} : {
+				since: this.expecting.get(key)?.at ?? Date.now(),
+				usualMs: this.usualMs + draftTiming.aroundMs
+			};
+			this.waits.set(key, wait);
+			return wait;
+		}
+		lookIn(since, usualMs, lines = false) {
+			const t = draftTiming;
+			const gone = Date.now() - since;
+			const due = usualMs * t.dueShare - gone;
+			const soon = lines && gone < usualMs * t.nearShare ? t.nearMs : t.soonMs;
+			if (due > soon) return Math.min(due, t.pollMs);
+			return Math.min(-due > t.lateMs ? t.pollMs : soon, t.pollMs);
 		}
 		refresh(key, who, force = false) {
 			const api = this.api();
@@ -2270,9 +2457,11 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			if (!force && age >= 0 && age < this.gap()) return;
 			this.tried.set(key, Date.now());
 			const asked = this.moment();
+			const { epoch } = this;
 			this.inFlight.add(key);
 			fetchDrafts(api, who).then((answer) => {
-				const before = had ? signatureOf(had.answer) : "";
+				if (epoch !== this.epoch) return this.answerLooks(key, asked, null);
+				const before = had ? says(had.answer) : "";
 				const was = this.drafting(key);
 				this.times.set(answer, {
 					asked,
@@ -2284,19 +2473,29 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 					answer,
 					who
 				});
+				if (answer.job?.look === "draft") this.usualMs = answer.job.usualMs;
 				this.heard(key, answer, asked);
-				if (signatureOf(answer) !== before || this.drafting(key) !== was) this.onChange();
+				const w = this.waits.get(key);
+				if (w && this.pressed.has(key) && answer.job && !answer.job.writing && answer.job.look !== "draft") this.waits.set(key, {
+					...w,
+					since: Date.now(),
+					usualMs: this.usualMs + draftTiming.aroundMs
+				});
+				if (says(answer) !== before || this.drafting(key) !== was) this.onChange();
 				this.follow(key, answer, who);
 				this.answerLooks(key, asked, answer);
 			}).catch(() => {
+				if (epoch !== this.epoch) return this.answerLooks(key, asked, null);
 				this.follow(key, had?.answer ?? {
 					girl: null,
 					drafts: null,
 					said: null,
 					drafting: false,
 					lastFrom: null,
+					lastAt: null,
 					app: null,
 					job: null,
+					draftInMs: null,
 					failed: null,
 					fullMeter: null
 				}, who);
@@ -2316,76 +2515,37 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				this.win.clearTimeout(t);
 				this.gradeTimers.delete(key);
 			}
+			const writing = this.drafting(key);
+			const { job } = answer;
 			let wait = null;
-			if (answer.drafts?.grading) {
+			if (answer.drafts?.grading && !writing) {
 				const since = this.gradeSince.get(key) ?? Date.now();
 				this.gradeSince.set(key, since);
-				if (Date.now() - since <= 18e4) wait = GRADE_POLL_MS;
+				if (Date.now() - since <= 18e4) wait = this.lookIn(since, draftTiming.gradeMs);
 			} else this.gradeSince.delete(key);
-			if (this.drafting(key)) {
-				const since = this.draftSince.get(key) ?? Date.now();
-				this.draftSince.set(key, since);
-				if (Date.now() - since <= draftTiming.followMaxMs) wait = draftTiming.pollMs;
-			} else this.draftSince.delete(key);
+			if (writing || job) {
+				const since = this.runSince.get(key) ?? Date.now();
+				this.runSince.set(key, since);
+				const w = writing && !job?.writing ? this.wait(key) : null;
+				let look;
+				if (w) look = this.lookIn(w.since, w.usualMs, true);
+				else if (job && (writing || job.look !== "draft")) look = this.lookIn(past(this.answers.get(key)?.at ?? Date.now()) - job.elapsedMs, job.usualMs, writing && job.look === "draft");
+				else look = draftTiming.pollMs;
+				if (Date.now() - since <= draftTiming.followMaxMs) wait = Math.min(wait ?? Infinity, look);
+			} else this.runSince.delete(key);
+			if (!writing) {
+				if (!this.pressed.has(key)) this.waits.delete(key);
+				const startsIn = (answer.draftInMs ?? 0) - (Date.now() - (this.answers.get(key)?.at ?? Date.now()));
+				if (startsIn > 0) wait = startsIn + draftTiming.slackMs;
+			}
 			if (wait === null) return;
 			this.gradeTimers.set(key, this.win.setTimeout(() => {
 				this.gradeTimers.delete(key);
-				this.refresh(key, who, true);
+				if (this.gap() === Infinity && !this.drafting(key)) this.tried.delete(key);
+				else this.refresh(key, who, true);
 			}, wait));
 		}
 	};
-	var quietTiming = {
-		quietMs: 3e4,
-		slackMs: 3e3,
-		againMs: [1e4, 3e4],
-		soonMs: 1e3
-	};
-	var QuietLook = class {
-		win;
-		now;
-		due = new Map();
-		gen = 0;
-		constructor(win, now = () => Date.now()) {
-			this.win = win;
-			this.now = now;
-		}
-		her(key, at, look) {
-			this.cancel(key);
-			const now = this.now();
-			const wait = (at !== null && Number.isFinite(at) ? Math.min(at, now) : now) + quietTiming.quietMs + quietTiming.slackMs - now;
-			if (wait < quietTiming.soonMs) return;
-			this.arm(key, ++this.gen, wait, 0, look);
-		}
-		arm(key, gen, wait, tries, look) {
-			const entry = {
-				gen,
-				timer: null
-			};
-			this.due.set(key, entry);
-			entry.timer = this.win.setTimeout(async () => {
-				entry.timer = null;
-				let again = false;
-				try {
-					again = await look();
-				} catch {
-					again = false;
-				}
-				if (this.due.get(key)?.gen !== gen) return;
-				this.due.delete(key);
-				const next = quietTiming.againMs[tries];
-				if (again && next !== void 0) this.arm(key, gen, next, tries + 1, look);
-			}, wait);
-		}
-		cancel(key) {
-			const d = this.due.get(key);
-			if (!d) return;
-			if (d.timer !== null) this.win.clearTimeout(d.timer);
-			this.due.delete(key);
-		}
-	};
-	function stillQuiet(a) {
-		return a === null || !!a.girl && !a.drafting && !a.drafts && a.lastFrom === "her" && !(a.fullMeter && meterLive(a.fullMeter));
-	}
 	var DraftsDrop = class {
 		o;
 		open = null;
@@ -3114,6 +3274,7 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			plans: plansHref(origin, m)
 		} : null;
 	}
+	var IMPORTING = "Importing her";
 	var HIDDEN_BOX = {
 		show: false,
 		busy: false,
@@ -3143,7 +3304,8 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				card: {
 					kind: "importing",
 					name: s.offer.name,
-					...s.offer.say ? { say: s.offer.say } : {}
+					...s.offer.say ? { say: s.offer.say } : {},
+					wait: s.offer.wait ?? null
 				},
 				box: HIDDEN_BOX
 			};
@@ -3151,11 +3313,12 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			default: return NOTHING;
 		}
 		const busy = s.drafting || !!s.sending;
+		const job = s.answer?.job ?? null;
 		const box = {
 			show: true,
 			busy,
-			reimportWaits: busy || s.reimporting,
-			over: s.drafting && !s.sending && !s.starting
+			reimportWaits: busy || s.reimporting || !!job,
+			over: s.drafting && !s.sending && !s.starting && !s.importing && job?.look !== "import"
 		};
 		if (s.sending && s.shown) return {
 			card: {
@@ -3164,14 +3327,21 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				said: null,
 				sending: s.sending,
 				working: null,
+				wait: null,
+				stop: false,
 				stopping: false,
 				full: null
 			},
 			box
 		};
 		const d = s.behind ? null : s.answer?.drafts ?? null;
-		const stage = s.answer?.job?.stage ?? null;
+		const sent = !!s.importing && !s.starting && !job;
+		const ahead = s.starting && !!job && !job.writing && job.look !== "draft";
+		const stage = ahead ? job.stage ?? "Working on her" : job?.writing ? job.stage ?? (job.look === "import" ? "Importing her" : null) : sent ? IMPORTING : null;
 		const stopping = s.drafting && s.stopping;
+		const stop = job?.writing ? job.stop : !sent && (s.starting || !!job || s.answer?.draftInMs !== 0);
+		const wait = s.drafting && !ahead && !(sent && d) ? s.wait : null;
+		const other = !s.drafting && job && job.look !== "draft" ? job.stage ?? "Working on her" : null;
 		const was = s.answer?.said ?? null;
 		const said = !was || s.behind || s.drafting || d && d.id === s.staleSet || !!s.staleSaid && was.at === s.staleSaid ? null : was;
 		const full = s.drafting || s.behind ? null : s.full;
@@ -3181,7 +3351,9 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 				drafts: d,
 				said,
 				sending: null,
-				working: s.drafting ? stage ?? "Writing your drafts" : null,
+				working: s.drafting ? stage ?? "Writing your drafts" : other,
+				wait,
+				stop: s.drafting && stop,
 				stopping,
 				full,
 				staying: !!s.staying
@@ -3192,7 +3364,24 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			card: {
 				kind: "drafting",
 				stage,
+				wait,
+				stop,
 				stopping
+			},
+			box
+		};
+		if (said && !full) return {
+			card: {
+				kind: "said",
+				said,
+				working: other
+			},
+			box
+		};
+		if (other) return {
+			card: {
+				kind: "busy",
+				say: other
 			},
 			box
 		};
@@ -3203,17 +3392,256 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 			},
 			box
 		};
-		if (said) return {
-			card: {
-				kind: "said",
-				said
-			},
-			box
-		};
 		return {
 			card: { kind: "none" },
 			box
 		};
+	}
+	var SHAPES = [
+		{
+			wide: 92,
+			words: [
+				5,
+				9,
+				3,
+				7
+			]
+		},
+		{
+			wide: 74,
+			words: [
+				8,
+				2,
+				4,
+				3,
+				7
+			]
+		},
+		{
+			wide: 58,
+			words: [
+				3,
+				8,
+				6
+			]
+		}
+	];
+	var windowAt = (k) => `translateX(${((k - 1) * 100).toFixed(2)}%)`;
+	var insideAt = (k) => `translateX(${((1 - k) * 100).toFixed(2)}%)`;
+	var GHOST_CSS = `
+/* the empty drafts of a wait (ghosts.ts): a bubble as tall as one line of a real one, its words as small blocks */
+.gh { position: relative; padding: 8px 12px; border-radius: 16px 16px 2px 16px; background: hsl(156 26% 17%); font: var(--bub-font, 16px/21px var(--round)); overflow: hidden; }
+.rowg + .rowg .gh { opacity: .6; }
+.gh .words { position: absolute; inset: 0 12px; display: flex; align-items: center; gap: 6px; }
+.gh .words i { flex: 1 1 0; height: 5px; border-radius: 9px; background: rgb(255 255 255 / .13); }
+.gh .lit, .gh .in { position: absolute; inset: 0; }
+.gh .lit { overflow: hidden; background: var(--green); transform: ${windowAt(0)}; }
+.gh .in { transform: ${insideAt(0)}; }
+.gh .in i { background: rgb(255 255 255 / .8); }
+.rowg:first-child .lit { animation: rzwindow calc(var(--usual) * 6) linear var(--since) both; }
+.rowg:first-child .in { animation: rzinside calc(var(--usual) * 6) linear var(--since) both; }
+${curveFrames("rzwindow", (k) => `transform: ${windowAt(k)}`)}
+${curveFrames("rzinside", (k) => `transform: ${insideAt(k)}`)}
+/* the turn: the card's ground grows from the ghosts' size to its own, and under each message lies its empty draft */
+.card.turning { background: none; border-color: transparent; box-shadow: none; position: relative; }
+/* (a long message begins further right: it never makes the chat wider) */
+.card.turning .rowd { isolation: isolate; overflow-x: clip; }
+.ground { position: absolute; pointer-events: none; }
+.gh.under { position: absolute; z-index: -1; padding: 0; pointer-events: none; }
+.gh.under .words { bottom: auto; left: auto; }
+.rowg.left { position: absolute; box-sizing: border-box; border-top-color: transparent; pointer-events: none; }
+.rowg.left .gh { opacity: 1; }
+`;
+	var make = (doc, tag, cls) => {
+		const el = doc.createElement(tag);
+		el.className = cls;
+		return el;
+	};
+	function ghost(doc, i) {
+		const shape = SHAPES[i];
+		const gh = make(doc, "div", "gh");
+		gh.style.width = `${shape.wide}%`;
+		const words = () => {
+			const all = make(doc, "div", "words");
+			for (const share of shape.words) {
+				const word = doc.createElement("i");
+				word.style.flexGrow = String(share);
+				all.append(word);
+			}
+			return all;
+		};
+		const inside = make(doc, "div", "in");
+		inside.append(words());
+		const lit = make(doc, "div", "lit");
+		lit.append(inside);
+		gh.append(doc.createTextNode("​"), words(), lit);
+		return gh;
+	}
+	function ghosts(doc, wait, row) {
+		const all = make(doc, "div", "ghosts");
+		SHAPES.forEach((_, i) => all.append(row(ghost(doc, i))));
+		byWait(all, wait);
+		return all;
+	}
+	function ghostsIn(root, now = Date.now()) {
+		const all = root.querySelector(".ghosts");
+		const card = all?.closest(".card");
+		if (!all || !card) return null;
+		const c = card.getBoundingClientRect();
+		if (!c.width) return null;
+		const wait = waitOf(all);
+		return {
+			width: c.width,
+			top: c.top,
+			bottom: c.bottom,
+			rows: Array.from(all.querySelectorAll(".rowg")).map((el, i) => {
+				const bubble = el.querySelector(".gh");
+				const b = bubble.getBoundingClientRect();
+				const r = el.getBoundingClientRect();
+				return {
+					el,
+					top: r.top,
+					side: c.right - r.right,
+					wide: r.width,
+					bubble,
+					right: c.right - b.right,
+					width: b.width,
+					height: b.height,
+					full: i || !wait ? 0 : fillAt(now - wait.since, wait.usualMs)
+				};
+			})
+		};
+	}
+	var turnTiming = {
+		ms: 200,
+		gapMs: 35,
+		fadeMs: 120,
+		restMs: 80
+	};
+	var QUICK = "cubic-bezier(.3, .7, .2, 1)";
+	function turnGhosts(win, root, from) {
+		const card = root.querySelector(".card");
+		if (!card || typeof card.animate !== "function") return 0;
+		const doc = card.ownerDocument;
+		const c = card.getBoundingClientRect();
+		const t = turnTiming;
+		const extra = [];
+		const all = [];
+		let total = 0;
+		const play = (el, frames, duration = t.ms, delay = 0, easing = QUICK) => {
+			total = Math.max(total, delay + duration);
+			all.push(el.animate(frames, {
+				duration,
+				delay,
+				easing,
+				fill: "both"
+			}));
+		};
+		const wider = c.width - from.width;
+		const ground = make(doc, "div", "ground");
+		const look = doc.defaultView.getComputedStyle(card);
+		for (const k of [
+			"background",
+			"border",
+			"borderRadius",
+			"boxShadow",
+			"backdropFilter"
+		]) ground.style[k] = look[k];
+		play(ground, [{ inset: `${from.top - c.top - 1}px -1px ${c.bottom - from.bottom - 1}px ${wider - 1}px` }, { inset: "-1px" }]);
+		extra.push(ground);
+		const rows = Array.from(card.querySelectorAll(".rowd")).map((row) => {
+			const bubs = Array.from(row.querySelectorAll(".bub"));
+			return {
+				row,
+				bubs,
+				at: row.getBoundingClientRect(),
+				box: bubs[0]?.getBoundingClientRect()
+			};
+		});
+		if (wider) {
+			for (const part of Array.from(card.children)) play(part, [{ clipPath: `inset(-20px -20px -20px ${wider}px)` }, { clipPath: "inset(-20px -20px -20px 0px)" }]);
+			for (const ctl of Array.from(card.querySelectorAll(".rowd .ctl"))) play(ctl, [{ transform: `translateX(${wider}px)` }, { transform: "none" }]);
+		}
+		rows.forEach(({ row, bubs, at: r, box: b }, i) => {
+			const was = from.rows[i];
+			const at = i * t.gapMs;
+			if (!was || !b) return play(row, [{
+				opacity: 0,
+				transform: "translateY(8px)"
+			}, {
+				opacity: 1,
+				transform: "none"
+			}], 150, at);
+			const down = was.top - r.top;
+			if (down) play(row, [{ transform: `translateY(${down}px)` }, { transform: "none" }]);
+			const plane = row.querySelector(".plane");
+			if (plane) play(plane, [{
+				backgroundColor: "rgb(255 255 255 / .08)",
+				color: "#8b8b94"
+			}, {}], t.fadeMs, at);
+			const span = b.right - (c.right - was.right - was.width);
+			const longer = Math.max(0, b.width - span);
+			play(bubs[0], [{
+				transform: `translateX(${longer}px)`,
+				clipPath: `inset(0px ${longer ? b.width : span}px ${Math.max(0, b.height - was.height)}px 0px)`
+			}, {
+				transform: "none",
+				clipPath: "inset(0px 0px 0px 0px)"
+			}], t.ms, at);
+			const under = was.bubble;
+			under.classList.add("under");
+			under.style.top = `${b.top - r.top - row.clientTop}px`;
+			row.append(under);
+			extra.push(under);
+			play(under, [{
+				right: `${was.right - (c.right - r.right)}px`,
+				width: `${was.width}px`,
+				height: `${was.height}px`
+			}, {
+				right: `${r.right - b.right}px`,
+				width: `${b.width}px`,
+				height: `${b.height}px`
+			}], t.ms, at);
+			if (i) play(under, [{ opacity: .6 }, { opacity: 1 }], 60, at, "linear");
+			const [lit, inside] = [under.querySelector(".lit"), under.querySelector(".in")];
+			play(lit, [{ transform: windowAt(was.full) }, { transform: windowAt(1) }], t.ms, at);
+			play(inside, [{ transform: insideAt(was.full) }, { transform: insideAt(1) }], t.ms, at);
+			for (const words of Array.from(under.querySelectorAll(".words"))) {
+				Object.assign(words.style, {
+					width: `${was.width - 24}px`,
+					height: `${was.height}px`
+				});
+				play(words, [{ clipPath: "inset(0px 0px 0px -12px)" }, { clipPath: `inset(0px 0px 0px ${was.width - 12}px)` }], t.ms, at);
+			}
+			for (const x of bubs.slice(1)) play(x, [{
+				opacity: 0,
+				transform: "translateY(-14px)"
+			}, {
+				opacity: 1,
+				transform: "none"
+			}], 180, at);
+		});
+		for (const { el, top, side, wide } of from.rows.slice(rows.length)) {
+			el.classList.add("left");
+			Object.assign(el.style, {
+				top: `${top - c.top - card.clientTop}px`,
+				right: `${side - card.clientLeft}px`,
+				width: `${wide}px`
+			});
+			play(el, [{ opacity: .6 }, { opacity: 0 }], t.fadeMs);
+			extra.push(el);
+			card.prepend(el);
+		}
+		for (const other of Array.from(card.querySelectorAll(".rowd .seat, .bar .lab"))) play(other, [{ opacity: 0 }, { opacity: 1 }], t.fadeMs);
+		for (const other of Array.from(card.querySelectorAll(":scope > :not(.rowd, .rowg, .bar, .foot)"))) play(other, [{ opacity: 0 }, { opacity: 1 }], t.fadeMs, t.restMs);
+		card.classList.add("turning");
+		card.prepend(ground);
+		win.setTimeout(() => {
+			for (const el of extra) el.remove();
+			for (const a of all) a.cancel();
+			card.classList.remove("turning");
+		}, total + 60);
+		return total;
 	}
 	function normalizeQuote(s) {
 		return s.toLowerCase().replace(/[‘’‚‛]/g, "'").replace(/[“”„‟]/g, "\"").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
@@ -3395,8 +3823,8 @@ h3.atitle { font-size: 15px; line-height: 1.35; font-weight: 650; text-wrap: pre
 button { font: inherit; color: inherit; cursor: pointer; }
 button:focus-visible, textarea:focus-visible, [role="button"]:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 svg { width: 16px; height: 16px; flex: none; display: block; }
-/* her page's spinner: the open ring, turning */
-.spin { width: 14px; height: 14px; flex: none; display: block; animation: rzspin 1s linear infinite; }
+/* her page's spinner: the open ring, turning by the clock (progress.ts onClock) */
+.spin { width: 14px; height: 14px; flex: none; display: block; animation: rzspin 1s linear var(--since, 0s) infinite; }
 .spin svg { width: 100%; height: 100%; }
 @keyframes rzspin { to { transform: rotate(360deg); } }
 /* a piece arriving: the card floats up into place; the box grows into its height, so the chat above it is
@@ -3424,15 +3852,15 @@ svg { width: 16px; height: 16px; flex: none; display: block; }
 /* The browser finds what is under the pointer from the top layer down, and a part of the card with no layer of its own
    is asked last, after every message of the chat: 1,460 of them, for every press and hover on it (2026-12-28). So each
    part has one, as a draft's row does (.rowd). The card itself has none: its shadow lies under the messages. */
-.bar, .talk, .err, .hold, .foot, .meterfoot, .lone, .working { position: relative; }
-.rowd { display: flex; align-items: center; gap: 8px; padding: 8px 4px; position: relative; }
-.rowd + .rowd, .hold + .rowd { border-top: 1px solid rgb(255 255 255 / .07); }
+.bar, .talk, .err, .hold, .foot, .meterfoot, .lone, .line { position: relative; }
+.rowd, .rowg { display: flex; align-items: center; gap: 8px; padding: 8px 4px; position: relative; }
+.rowd + .rowd, .rowg + .rowg, .hold + .rowd { border-top: 1px solid rgb(255 255 255 / .07); }
 .rowd.dim { opacity: .4; }
 /* Send, at the top of the row's left side, level with the middle of a one-line bubble, as on her page */
 .ctl { display: flex; align-items: center; align-self: flex-start; flex: none; min-height: 36px; }
-.plane { width: 32px; height: 30px; border-radius: 8px; border: 0; background: hsl(350 89% 60%); color: #fff; display: grid; place-items: center; transition: background .15s; padding: 0; }
+.plane, .noplane { width: 32px; height: 30px; border-radius: 8px; border: 0; background: hsl(350 89% 60%); color: #fff; display: grid; place-items: center; transition: background .15s; padding: 0; }
 .plane:hover { background: hsl(350 89% 55%); }
-.plane[disabled] { background: rgb(255 255 255 / .08); color: #8b8b94; cursor: default; }
+.plane[disabled], .noplane { background: rgb(255 255 255 / .08); color: #8b8b94; cursor: default; }
 /* drafts that go to her number (move.ts, the owner's pick B): a dot in Send's place, one green button under the lines */
 .dot { width: 32px; height: 36px; border: 0; background: none; padding: 0; display: grid; place-items: center; border-radius: 8px; }
 .dot::before { content: ""; box-sizing: border-box; width: 20px; height: 20px; border-radius: 50%; border: 2px solid hsl(240 5% 46%); transition: border-color .15s; }
@@ -3525,9 +3953,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .plans:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .meterfoot { width: 0; min-width: 100%; border-top: 1px solid rgb(255 255 255 / .07); display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px 10px; padding: 8px 4px 2px; font-size: 12px; line-height: 1.4; color: hsl(240 6% 66%); text-align: right; }
 .meterfoot .plans { height: 28px; font-size: 12px; padding: 0 10px; }
-/* a run going: the words, and her page's sweep under them (.job-sweep) */
-.working { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; padding: 4px 4px 0; }
-.working .what { display: flex; align-items: center; gap: 8px; font-size: 13px; color: color-mix(in srgb, var(--ink) 84%, transparent); }
+/* a run going: the words, and the bar of the wait under them (progress.ts) */
+.line { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 8px; padding: 4px 4px 0; min-height: 36px; }
+.line .what { display: flex; align-items: center; gap: 8px; font-size: 13px; color: color-mix(in srgb, var(--ink) 84%, transparent); }
 /* Stop, at the end of a line that says a draft is being written: no taller than the line's words, and as wide
    while its stop is on the way (a spinner) as with its word, so neither the line's height nor its words move */
 .stop { display: inline-grid; place-items: center; flex: none; width: 46px; height: 18px; padding: 0; border: 1px solid rgb(255 255 255 / .14); border-radius: 6px; background: none; font-size: 11.5px; font-weight: 600; line-height: 1; color: hsl(240 6% 66%); transition: color .15s, border-color .15s, background .15s; }
@@ -3535,14 +3963,17 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 .stop[disabled], .stop[disabled]:hover { cursor: default; color: hsl(240 6% 66%); border-color: rgb(255 255 255 / .14); background: none; }
 .stop .spin { width: 12px; height: 12px; }
 /* Stop and "See plans" on the page itself (in the card they keep the card's colours) */
-.working .stop, .working .stop[disabled], .working .stop[disabled]:hover { color: color-mix(in srgb, var(--ink) 66%, transparent); border-color: color-mix(in srgb, var(--ink) 14%, transparent); }
+.line .stop, .line .stop[disabled], .line .stop[disabled]:hover { color: color-mix(in srgb, var(--ink) 66%, transparent); border-color: color-mix(in srgb, var(--ink) 14%, transparent); }
 .lone .plans { color: color-mix(in srgb, var(--ink) 84%, transparent); border-color: color-mix(in srgb, var(--ink) 14%, transparent); }
-.working .stop:not([disabled]):hover, .lone .plans:hover { color: var(--ink); border-color: color-mix(in srgb, var(--ink) 28%, transparent); background: color-mix(in srgb, var(--ink) 5%, transparent); }
-.working .stop:focus-visible, .lone .plans:focus-visible, .lone .cta:focus-visible { outline-color: var(--ink); }
-.track { width: 220px; max-width: 100%; height: 3px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 7%, transparent); overflow: hidden; }
-.sweep { height: 100%; width: 40%; border-radius: 999px; background: hsl(350 89% 60% / .8); animation: rzsweep 1.7s ease-in-out infinite; }
-@keyframes rzsweep { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
-
+.line .stop:not([disabled]):hover, .lone .plans:hover { color: var(--ink); border-color: color-mix(in srgb, var(--ink) 28%, transparent); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.line .stop:focus-visible, .lone .plans:focus-visible, .lone .cta:focus-visible { outline-color: var(--ink); }
+.track { width: 240px; max-width: 100%; height: 4px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 9%, transparent); overflow: hidden; }
+/* a new answer over the drafts on screen: the bar lies in the room the card has under its last line, so a run that
+   starts never makes the card taller */
+.card > .track { width: auto; height: 3px; margin: 2px 12px -5px; background: rgb(255 255 255 / .09); }
+.fill { border-radius: 999px; background: hsl(350 89% 60%); }
+${FILL_CSS}
+${GHOST_CSS}
 /* ---- the box: her page's composer ---- */
 .dock { padding: var(--box-room, 2px 16px 10px); position: relative; }
 /* (the tag sits on the box's top edge: the line over the box keeps clear of it) */
@@ -3882,6 +4313,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				this.matchSince = this.win.performance.now();
 				this.footFor = null;
 				this.cardHeight = 0;
+				this.cardPlacedFor = null;
 				this.note = null;
 				if (this.noteTimer !== null) this.win.clearTimeout(this.noteTimer);
 				this.noteTimer = null;
@@ -3947,28 +4379,35 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				msgs[msgs.length - 1]?.text ?? ""
 			]);
 			const rebuilt = key !== this.cardKey;
+			let from = null;
 			if (rebuilt) {
 				this.cardKey = key;
 				this.dress();
+				from = this.view.card.kind === "drafts" && this.drawnFor === this.match ? ghostsIn(this.cardWrap) : null;
 				this.cardWrap.textContent = "";
 				const card = this.buildCard(this.view.card, msgs);
 				const v = this.view.card;
-				const shown = v.kind === "none" ? "" : `${this.match}|${v.kind}|${v.kind === "drafts" ? v.drafts.id : v.kind === "said" ? v.said.at : ""}`;
-				if (card && shown !== this.cardShown) {
+				const kind = (v.kind === "importing" || v.kind === "drafting") && v.wait && !v.wait.asked ? "ghosts" : v.kind === "import" || v.kind === "importing" || v.kind === "drafting" || v.kind === "busy" ? "row" : v.kind;
+				const shown = v.kind === "none" ? "" : `${this.match}|${kind}|${v.kind === "drafts" ? v.drafts.id : v.kind === "said" ? v.said.at : ""}`;
+				if (card && shown !== this.cardShown && !from) {
 					card.classList.add("enter");
 					card.addEventListener("animationend", (e) => {
 						if (e.target === card) card.classList.remove("enter");
 					});
 				}
 				this.cardShown = shown;
+				this.drawnFor = this.match;
 				if (card) this.cardWrap.appendChild(card);
+				onClock(this.cardWrap);
 				if (this.cardHost.isConnected) this.entranceOver();
 			}
 			const boxMoved = this.face();
 			this.place();
 			this.settle();
 			if ((rebuilt || boxMoved) && stick && parts?.scroller) this.toFoot(parts.scroller);
+			if (from) turnGhosts(this.win, this.cardWrap, from);
 		}
+		drawnFor = null;
 		wordsShown() {
 			const v = this.view.card;
 			if (v.kind === "said") return v.said.words;
@@ -3995,15 +4434,20 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		buildCard(v, msgs) {
 			if (v.kind === "none") return null;
 			const block = this.el("div", "block");
-			if (v.kind === "drafting") {
-				const w = this.el("div", "working");
+			if (v.kind === "drafting" || v.kind === "importing" || v.kind === "busy") {
+				const words = this.el("span", void 0, v.kind === "drafting" ? v.stage ?? "Writing your drafts" : v.kind === "busy" ? v.say : v.say ?? `Importing ${v.name}`);
+				words.setAttribute("role", "status");
+				const stop = v.kind === "drafting" && v.stop ? this.stopButton(v.stopping) : null;
+				if (v.kind !== "busy" && v.wait && !v.wait.asked) {
+					block.append(this.emptyDrafts(v.wait, words, stop));
+					return block;
+				}
+				const w = this.el("div", "working line");
 				const what = this.el("div", "what");
-				what.append(this.spinner(), this.doc.createTextNode(v.stage ?? "Writing your drafts"));
-				const stop = this.stopButton(v.stopping);
+				what.append(this.spinner(), words);
 				if (stop) what.append(stop);
-				const track = this.el("div", "track");
-				track.append(this.el("div", "sweep"));
-				w.append(what, track);
+				w.append(what);
+				if (v.kind !== "busy" && v.wait) w.append(this.track(v.wait, words.textContent));
 				block.append(w);
 				return block;
 			}
@@ -4019,7 +4463,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			}
 			if (v.kind === "said") {
 				const card = this.el("div", "card said");
-				card.append(this.talk(v.said.ask, v.said.words, msgs, null));
+				card.append(this.talk(v.said.ask, v.said.words, msgs, v.working ? this.side(v.working) : null));
 				if (this.cardError) card.append(this.el("p", "err", this.cardError));
 				block.append(card);
 				return block;
@@ -4037,9 +4481,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					const b = this.button("cta", v.press ?? `Import ${v.name}`, () => this.on.onImport());
 					b.textContent = v.press ?? `Import ${v.name}`;
 					lone.append(line, b);
-				} else {
-					line.append(this.spinner(), this.doc.createTextNode(v.say ?? `Importing ${v.name}`));
-					lone.append(line);
 				}
 				block.append(lone);
 				return block;
@@ -4047,19 +4488,13 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const d = v.drafts;
 			const card = this.el("div", "card");
 			if (d.hold) card.append(this.holdRow(d.hold));
-			const pending = d.grading;
+			const pending = !d.grading ? null : v.wait ? "cut" : "grading";
 			const texts = !v.sending && d.move?.to === "text" && this.on.onText ? this.pickedLine(d) : null;
 			if (d.move?.to === "other" && this.on.onText) card.append(this.el("p", "sign", "These are for the other app she gave you."));
 			d.lines.forEach((line) => card.append(this.row(d, line, v.sending, pending, texts)));
 			if (texts) card.append(...this.textFoot(d, texts, !!v.staying));
-			const side = v.sending ? `${v.sending.typed ? "typing" : "sending"} ${Math.min(v.sending.done + 1, v.sending.of)} of ${v.sending.of}` : v.working ? v.working : pending && !d.lines.every((l) => l.grade) ? "grading" : null;
-			const sideEl = () => {
-				const s = this.el("span", "side");
-				s.append(this.spinner(), this.doc.createTextNode(side));
-				const stop = v.sending ? v.sending.typed ? this.sendStop(!!v.sending.stopping) : null : v.working ? this.stopButton(v.stopping) : null;
-				if (stop) s.append(stop);
-				return s;
-			};
+			const side = v.sending ? `${v.sending.typed ? "typing" : "sending"} ${Math.min(v.sending.done + 1, v.sending.of)} of ${v.sending.of}` : v.working ? v.working : pending === "grading" && !d.lines.every((l) => l.grade) ? "grading" : null;
+			const sideEl = () => this.side(side, v.sending ? v.sending.typed ? this.sendStop(!!v.sending.stopping) : null : v.stop ? this.stopButton(v.stopping) : null);
 			const said = v.said;
 			if (d.ask && !said) card.append(this.talk(d.ask, d.words, msgs, side ? sideEl() : null));
 			else if (d.words) {
@@ -4083,6 +4518,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				foot.append(sideEl());
 				card.append(foot);
 			}
+			if (v.wait) card.append(this.track(v.wait, side ?? "Writing your drafts"));
 			if (said) card.append(this.talk(said.ask, said.words, msgs, side ? sideEl() : null));
 			if (v.full) {
 				const foot = this.el("div", "meterfoot");
@@ -4094,6 +4530,44 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (this.cardError) card.append(this.el("p", "err", this.cardError));
 			block.append(card);
 			return block;
+		}
+		side(words, stop = null) {
+			const s = this.el("span", "side");
+			s.append(this.spinner(), this.doc.createTextNode(words));
+			if (stop) s.append(stop);
+			return s;
+		}
+		emptyDrafts(wait, words, stop) {
+			const card = this.el("div", "card working");
+			const all = ghosts(this.doc, wait, (bubble) => {
+				const row = this.el("div", "rowg");
+				const ctl = this.el("span", "ctl");
+				const plane = this.el("span", "noplane");
+				plane.append(this.icon("send"));
+				ctl.append(plane);
+				const bubs = this.el("div", "bubs");
+				bubs.append(bubble);
+				row.append(ctl, bubs, this.el("span", "seat"));
+				return row;
+			});
+			all.setAttribute("role", "progressbar");
+			all.setAttribute("aria-label", words.textContent);
+			const foot = this.el("div", "bar");
+			const top = this.el("div", "top");
+			const side = this.el("span", "side what");
+			side.append(this.spinner(), words);
+			if (stop) side.append(stop);
+			top.append(side);
+			foot.append(top);
+			card.append(all, foot);
+			return card;
+		}
+		track(wait, words) {
+			const track = this.el("div", "track");
+			track.setAttribute("role", "progressbar");
+			track.setAttribute("aria-label", words);
+			track.append(bar(this.doc, wait));
+			return track;
 		}
 		plansLink(m) {
 			if (!m.plans) return null;
@@ -4233,8 +4707,10 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				row.append(seat, pop);
 			} else if (pending) {
 				const seat = this.el("span", "seat");
-				seat.title = "grading";
-				seat.append(this.spinner());
+				if (pending === "grading") {
+					seat.title = "grading";
+					seat.append(this.spinner());
+				}
 				row.append(seat);
 			}
 			return row;
@@ -4486,7 +4962,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		place() {
 			const parts = this.page.spot();
 			if ((parts?.id ?? null) !== this.match) {
-				if (this.cardHost.isConnected) this.cardHost.remove();
+				this.cardHost.remove();
 				this.cardOn = false;
 				if (parts) this.cardHeight = 0;
 				if (this.boxHost.isConnected) this.boxHost.remove();
@@ -4510,6 +4986,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (this.cardHost.isConnected) this.stuck = this.page.atFoot(parts?.scroller ?? null);
 			if (this.boxHost.isConnected) this.typing = this.boxFocused();
 			const stick = this.wasCard ? this.stuck : this.page.atFoot(parts?.scroller ?? null);
+			const opened = this.win.performance.now() - this.matchSince < JUST_OPENED_MS;
 			let moved = false;
 			let pull = false;
 			if (wantBox) {
@@ -4520,12 +4997,13 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 						wrap.offsetWidth;
 						wrap.classList.add("enter");
 						this.win.setTimeout(() => wrap.classList.remove("enter"), 420);
-						if (stick) this.holdFoot(parts.id, 300);
+						if (stick || opened) this.holdFoot(parts.id, 300);
 					}
 					this.boxFor = parts.id;
 					if (typeof this.page.boxRoom === "function") this.dress();
 					parts.row.before(this.boxHost);
 					this.seat(parts);
+					onClock(this.boxWrap);
 					moved = true;
 					pull = true;
 					this.grow();
@@ -4552,12 +5030,13 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					if (anchor.nextSibling !== this.cardHost) {
 						const among = this.cardHost.isConnected && this.cardHost.parentNode === anchor.parentNode;
 						anchor.after(this.cardHost);
+						onClock(this.cardWrap);
 						moved = true;
 						if (!among) {
 							pull = true;
 							const first = this.cardPlacedFor !== parts.id;
 							this.cardPlacedFor = parts.id;
-							if (stick || first && this.win.performance.now() - this.matchSince < JUST_OPENED_MS) this.holdFoot(parts.id, 300);
+							if (stick || first && opened) this.holdFoot(parts.id, 300);
 						}
 					}
 				} else {
@@ -4566,12 +5045,13 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					this.cardOn = true;
 					if (before.previousSibling !== this.cardHost) {
 						before.before(this.cardHost);
+						onClock(this.cardWrap);
 						moved = true;
 						pull = true;
 					}
 				}
 			} else {
-				if (this.cardHost.isConnected) this.cardHost.remove();
+				this.cardHost.remove();
 				this.cardOn = false;
 				this.footFor = null;
 			}
@@ -5115,6 +5595,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 	var STALE_KEY$2 = "gm.staleSets";
 	var STALE_SAID_KEY$2 = "gm.staleSaid";
 	var behindTiming$2 = { maxMs: 45e3 };
+	var BUSY$2 = "RizzBot is already working on her. Wait for it to finish.";
 	var stopTiming$2 = {
 		startWaitMs: 4e4,
 		holdMs: 3e4
@@ -5148,11 +5629,14 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		const staleSaid = staleSets(host, STALE_SAID_KEY$2);
 		const seenNewest = new Map();
 		const behind = new Map();
+		const seenHers = new Map();
 		const saved = new Map();
 		const starting = new Set();
+		const tookBack = new Set();
 		const stopping = new Map();
 		const cardError = new Map();
 		const boxError = new Map();
+		const refused = new Map();
 		const pressFull = new Map();
 		const meterClock = new MeterClock(win, () => {
 			const l = linkedNow();
@@ -5243,6 +5727,10 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			};
 			return { kind: "in" };
 		}
+		function hides(open, answer) {
+			const b = behind.get(open);
+			return !!b && (Date.now() - b.since <= behindTiming$2.maxMs || !!b.before && answer?.drafts?.id === b.before);
+		}
 		function draw() {
 			const o = openNow();
 			const open = o?.parts.id ?? null;
@@ -5280,14 +5768,38 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					if (answer?.said?.at) staleSaid.add(open, answer.said.at);
 					deps.syncNow(open);
 				}
+				const last = drawn[drawn.length - 1];
+				const ends = deps.copyEnds(open);
+				if (last?.from === "her" && last.id && ends && last.id !== ends && seenHers.get(open) !== last.id) {
+					seenHers.set(open, last.id);
+					const b = behind.get(open);
+					behind.set(open, {
+						since: Date.now(),
+						had: answer,
+						ids: [...b && b.synced === null ? b.ids : [], last.id],
+						synced: null,
+						before: answer?.drafts?.id ?? null
+					});
+				}
 				const b = behind.get(open);
 				if (b) {
-					if (b.synced !== null && !!answer && answer !== b.had && asked !== null && asked > b.synced || Date.now() - b.since > behindTiming$2.maxMs) behind.delete(open);
+					if (b.before === null && b.synced === null && answer?.drafts) b.before = answer.drafts.id;
+					if (b.before !== void 0 && b.synced === null && deps.caughtUp(open)) {
+						b.synced = drafts.moment();
+						drafts.refresh(k, who, true);
+					}
+					if (b.synced !== null && !!answer && answer !== b.had && asked !== null && asked > b.synced || b.before === void 0 && Date.now() - b.since > behindTiming$2.maxMs) behind.delete(open);
 				}
 			}
 			const mine = sending && sending.conv === open ? sending : null;
 			const note = open ? cardError.get(open) : void 0;
 			const drafting = !!k && offer.kind === "in" && (drafts.drafting(k) || starting.has(open));
+			const wait = k ? drafts.wait(k, drafting) : null;
+			const no = open ? refused.get(open) : void 0;
+			if (open && no && answer && asked !== null && asked > no.at && (!answer.job || answer.drafts && answer.drafts.id !== no.set || !no.words && drafting)) {
+				refused.delete(open);
+				if (boxError.get(open) === BUSY$2) boxError.delete(open);
+			}
 			const stopAt = open ? stopping.get(open) : void 0;
 			if (open && stopAt !== void 0 && stopAt > 0 && (!drafting || Date.now() - stopAt > stopTiming$2.holdMs)) stopping.delete(open);
 			if (open && pressFull.has(open) && !meterShown(pressFull.get(open), void 0)) pressFull.delete(open);
@@ -5297,6 +5809,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				offer,
 				answer,
 				drafting,
+				wait,
 				starting: !!open && starting.has(open),
 				sending: mine ? {
 					line: mine.line,
@@ -5308,7 +5821,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				shown: mine ? mine.set : null,
 				staleSet: open ? stale.of(open) : null,
 				staleSaid: open ? staleSaid.of(open) : null,
-				behind: !!open && behind.has(open),
+				behind: !!open && hides(open, answer),
 				stopping: !!open && stopping.has(open),
 				reimporting: false,
 				full: meterNote(meter, createApi(host).origin)
@@ -5340,6 +5853,9 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			pressFull.delete(open);
 			stopping.delete(open);
 			starting.add(open);
+			tookBack.delete(open);
+			drafts.begin(k, { asked: !!text });
+			let started = false;
 			try {
 				draw();
 				await settle(open);
@@ -5348,18 +5864,29 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					return;
 				}
 				const api = createApi(host);
-				const r = text ? await askRizzBot(api, who, text, drafts.get(k)?.drafts?.id ?? null) : await pressSuggest(api, who);
-				if (r.started) {
+				const r = await pressUntilFree(win, () => text ? askRizzBot(api, who, text, drafts.get(k)?.drafts?.id ?? null) : pressSuggest(api, who), () => stopping.has(open));
+				if (!r) tookBack.add(open);
+				else if (r.started) {
+					started = true;
 					if (text && openConv() === open) inchat.clearBox();
 					boxText.delete(open);
-					drafts.expect(k, who);
-				} else boxError.set(open, r.why === "busy" ? "RizzBot is already working on her. Wait for it to finish." : "RizzBot did not start. Try again.");
+					drafts.expect(k, who, r.joined);
+				} else if (r.why === "busy") {
+					refused.set(open, {
+						at: drafts.moment(),
+						set: drafts.get(k)?.drafts?.id ?? null,
+						words: !!text
+					});
+					boxError.set(open, BUSY$2);
+					drafts.refresh(k, who, true);
+				} else boxError.set(open, "RizzBot did not start. Try again.");
 			} catch (e) {
 				const full = fullMeterOf(e);
 				if (full) pressFull.set(open, full);
 				else boxError.set(open, e instanceof Error ? e.message : "RizzBot could not be reached. Try again.");
 			} finally {
 				starting.delete(open);
+				if (!started) drafts.wait(k, false);
 				draw();
 			}
 		}
@@ -5374,6 +5901,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				draw();
 				const until = Date.now() + stopTiming$2.startWaitMs;
 				while (starting.has(open) && Date.now() < until) await new Promise((r) => win.setTimeout(r, 150));
+				if (tookBack.delete(open)) return void stopping.delete(open);
 				const stopped = await stopDraft(createApi(host), who);
 				if (stopping.get(open) !== 0) return;
 				stopping.set(open, Date.now());
@@ -5483,11 +6011,17 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			inchat.setBox(now ? boxText.get(now) ?? "" : "");
 			inchat.setPace(paceOf(now));
 			boxOf = now;
+			look();
 			draw();
+		}
+		function look() {
+			const l = linkedNow();
+			if (l) drafts.refresh(key(l.parts.id), whoOf(l.parts.id, l.number), true);
 		}
 		return {
 			draw,
 			chatChanged,
+			look,
 			watch: () => inchat.watch(),
 			synced: (conv, ids) => {
 				const now = drafts.moment();
@@ -5527,7 +6061,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		let held = false;
 		const hand = new Hand(win);
 		const drafts = new DraftsWatch(() => createApi(host), () => ui?.draw(), () => hand.gap());
-		const quiet = new QuietLook(win);
 		let ui = null;
 		const links = new Map();
 		const asking = new Set();
@@ -5660,6 +6193,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				});
 				drafts.forget(ui.key(conv), ui.whoOf(conv, number), false);
 				lastSaved.delete(conv);
+				copyEnds.delete(conv);
 				parked.delete(conv);
 				notes.delete(conv);
 				waiting.delete(conv);
@@ -5740,6 +6274,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			});
 		}
 		const lastSaved = new Map();
+		const copyEnds = new Map();
 		const parked = new Map();
 		const notes = new Map();
 		const busy = new Set();
@@ -5878,6 +6413,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 						id: typeof m.id === "string" ? m.id : null,
 						at: typeof m.at === "string" ? m.at : null
 					} : null;
+					copyEnds.set(conv, bareId(mark?.id));
 				} catch (e) {
 					if (e instanceof ApiError && e.status === 404) {
 						unlink(conv);
@@ -5905,7 +6441,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 						return false;
 					}
 					const sent = drawn.filter((m) => !m.pending);
-					return post(conv, p, planSync({
+					return await post(conv, p, planSync({
 						conv,
 						title: p.title,
 						number: p.number,
@@ -5915,7 +6451,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					}), newest, shownOf(drawn));
 				}
 				pendingSince.delete(conv);
-				return post(conv, p, plan, newest, shownOf(drawn));
+				return await post(conv, p, plan, newest, shownOf(drawn));
 			} finally {
 				busy.delete(conv);
 				ui?.draw();
@@ -5926,6 +6462,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const api = createApi(host);
 			if (plan.kind === "nothing" || plan.kind === "empty") {
 				if (newest) lastSaved.set(conv, newest);
+				copyEnds.set(conv, newestId(drawnMessages(p.log)));
 				notes.delete(conv);
 				parked.delete(conv);
 				waited(conv);
@@ -6000,18 +6537,10 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const who = ui.whoOf(conv, p.number);
 			const k = ui.key(conv);
 			const last = messages[messages.length - 1];
+			copyEnds.set(conv, bareId(last?.id));
 			if (added > 0) drafts.forget(k, who, last?.from === "her");
 			if (drafting) drafts.expect(k, who);
 			else drafts.refresh(k, who, true);
-			if (last?.from !== "her" || drafting) quiet.cancel(k);
-			else if (added > 0) {
-				const at = last.at ? Date.parse(last.at) : NaN;
-				quiet.her(k, Number.isFinite(at) ? at : null, async () => {
-					const now = chatParts$2(doc, win);
-					if (!now || now.id !== conv || !linkedGirl(now) || doc.visibilityState === "hidden") return false;
-					return stillQuiet(await drafts.look(k, who));
-				});
-			}
 			ui?.synced(conv, messages.map((m) => m.id.replace(/^gm:/, "")));
 		}
 		function unlink(conv) {
@@ -6020,6 +6549,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				at: Date.now()
 			});
 			lastSaved.delete(conv);
+			copyEnds.delete(conv);
 			parked.delete(conv);
 			notes.delete(conv);
 			waited(conv);
@@ -6040,6 +6570,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				const p = chatParts$2(doc, win);
 				return !!p && p.id === conv && upTo(drawnMessages(p.log)) === lastSaved.get(conv);
 			},
+			copyEnds: (conv) => copyEnds.get(conv) ?? null,
 			catchUp: async (conv) => {
 				const p = chatParts$2(doc, win);
 				if (!p || p.id !== conv) return false;
@@ -6080,6 +6611,13 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			ui?.watch();
 			tick();
 			win.setInterval(tick, timing$3.watchMs);
+			let looked = 0;
+			const back = () => {
+				if (Date.now() - looked < 1e3) return;
+				looked = Date.now();
+				ui?.look();
+			};
+			hand.onBack = back;
 			win.addEventListener("focus", () => {
 				if (askingToConnect && createApi(host).connected()) {
 					askingToConnect = false;
@@ -6087,6 +6625,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				}
 				const p = chatParts$2(doc, win);
 				if (p && waiting.has(p.id)) parked.delete(p.id);
+				back();
 				tick();
 			});
 		};
@@ -7928,6 +8467,13 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			};
 		}
 	}
+	function importEndOf(ended, slug) {
+		for (const x of Array.isArray(ended) ? ended : []) {
+			const e = x && typeof x === "object" ? x : {};
+			if (e.slug === slug && e.look === "import") return e.status === "done" ? "done" : e.status === "error" ? "failed" : null;
+		}
+		return null;
+	}
 	function girlUrl$1(origin, slug, review = false) {
 		return `${origin}/chats/${encodeURIComponent(slug)}${review ? "?review=1" : ""}`;
 	}
@@ -8390,6 +8936,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 	var STALE_KEY$1 = "ig.staleSets";
 	var STALE_SAID_KEY$1 = "ig.staleSaid";
 	var behindTiming$1 = { maxMs: 45e3 };
+	var BUSY$1 = "RizzBot is already working on her. Wait for it to finish.";
 	var stopTiming$1 = {
 		startWaitMs: 4e4,
 		holdMs: 3e4
@@ -8410,12 +8957,15 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		const seenSends = new Map();
 		const seenLast = new Map();
 		const behind = new Map();
+		const seenHers = new Map();
 		const saved = new Map();
 		const starting = new Set();
+		const tookBack = new Set();
 		const stopping = new Map();
 		const staying = new Set();
 		const cardError = new Map();
 		const boxError = new Map();
+		const refused = new Map();
 		const pressFull = new Map();
 		const meterClock = new MeterClock(win, () => {
 			const open = openThread();
@@ -8518,6 +9068,10 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			};
 			return { kind: "in" };
 		}
+		function hides(open, answer) {
+			const b = behind.get(open);
+			return !!b && (Date.now() - b.since <= behindTiming$1.maxMs || !!b.before && answer?.drafts?.id === b.before);
+		}
 		function draw() {
 			const open = openThread();
 			const girl = open ? deps.girl(open) : null;
@@ -8571,15 +9125,40 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 						drafts.refresh(k, whoOf(girl), true);
 					}
 				}
+				const all = th?.detailAt ? messagesOf(th) : [];
+				const newest = all[all.length - 1];
+				const there = !!newest && !!answer?.lastAt && answer.lastAt >= writtenAt(newest) - 1e3;
+				if (newest?.from === "her" && seenHers.get(open) !== newest.id && !has?.has(newest.id) && !deps.caughtUp(open) && !there) {
+					seenHers.set(open, newest.id);
+					const was = behind.get(open);
+					behind.set(open, {
+						since: Date.now(),
+						had: answer,
+						ids: [...was && was.synced === null ? was.ids : [], newest.id],
+						synced: null,
+						before: answer?.drafts?.id ?? null
+					});
+				}
 				const b = behind.get(open);
 				if (b) {
-					if (b.synced !== null && !!answer && answer !== b.had && asked !== null && asked > b.synced || Date.now() - b.since > behindTiming$1.maxMs) behind.delete(open);
+					if (b.before === null && b.synced === null && answer?.drafts) b.before = answer.drafts.id;
+					if (b.before !== void 0 && b.synced === null && deps.caughtUp(open)) {
+						b.synced = drafts.moment();
+						drafts.refresh(k, whoOf(girl), true);
+					}
+					if (b.synced !== null && !!answer && answer !== b.had && asked !== null && asked > b.synced || b.before !== void 0 && there && newest.from === "her" || b.before === void 0 && Date.now() - b.since > behindTiming$1.maxMs) behind.delete(open);
 				}
 			}
 			const mine = sending && sending.thread === open ? sending : null;
 			const note = open ? cardError.get(open) : void 0;
 			const th = open ? dm.thread(open) : null;
 			const drafting = !!k && o.kind === "in" && (drafts.drafting(k) || starting.has(open));
+			const wait = k ? drafts.wait(k, drafting) : null;
+			const no = open ? refused.get(open) : void 0;
+			if (open && no && answer && asked !== null && asked > no.at && (!answer.job || answer.drafts && answer.drafts.id !== no.set || !no.words && drafting)) {
+				refused.delete(open);
+				if (boxError.get(open) === BUSY$1) boxError.delete(open);
+			}
 			const stopAt = open ? stopping.get(open) : void 0;
 			if (open && stopAt !== void 0 && stopAt > 0 && (!drafting || Date.now() - stopAt > stopTiming$1.holdMs)) stopping.delete(open);
 			if (open && pressFull.has(open) && !meterShown(pressFull.get(open), void 0)) pressFull.delete(open);
@@ -8589,6 +9168,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				offer: o,
 				answer,
 				drafting,
+				wait,
 				starting: !!open && starting.has(open),
 				sending: mine ? {
 					line: mine.line,
@@ -8600,7 +9180,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				shown: mine ? mine.set : null,
 				staleSet: open ? stale.of(open) : null,
 				staleSaid: open ? staleSaid.of(open) : null,
-				behind: !!open && behind.has(open),
+				behind: !!open && hides(open, answer),
 				stopping: !!open && stopping.has(open),
 				reimporting: false,
 				full: meterNote(meter, createApi(host).origin),
@@ -8632,7 +9212,10 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			pressFull.delete(open);
 			stopping.delete(open);
 			starting.add(open);
+			tookBack.delete(open);
+			drafts.begin(k, { asked: !!text });
 			refresh();
+			let started = false;
 			try {
 				await settle(open);
 				if (!deps.caughtUp(open) && !await deps.catchUp(open)) {
@@ -8640,18 +9223,29 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					return;
 				}
 				const api = createApi(host);
-				const r = text ? await askRizzBot(api, who, text, drafts.get(k)?.drafts?.id ?? null) : await pressSuggest(api, who);
-				if (r.started) {
+				const r = await pressUntilFree(win, () => text ? askRizzBot(api, who, text, drafts.get(k)?.drafts?.id ?? null) : pressSuggest(api, who), () => stopping.has(open));
+				if (!r) tookBack.add(open);
+				else if (r.started) {
+					started = true;
 					if (text && openThread() === open) inchat.clearBox();
 					boxText.delete(open);
-					drafts.expect(k, who);
-				} else boxError.set(open, r.why === "busy" ? "RizzBot is already working on her. Wait for it to finish." : "RizzBot did not start. Try again.");
+					drafts.expect(k, who, r.joined);
+				} else if (r.why === "busy") {
+					refused.set(open, {
+						at: drafts.moment(),
+						set: drafts.get(k)?.drafts?.id ?? null,
+						words: !!text
+					});
+					boxError.set(open, BUSY$1);
+					drafts.refresh(k, who, true);
+				} else boxError.set(open, "RizzBot did not start. Try again.");
 			} catch (e) {
 				const full = fullMeterOf(e);
 				if (full) pressFull.set(open, full);
 				else boxError.set(open, e instanceof Error ? e.message : "RizzBot could not be reached. Try again.");
 			} finally {
 				starting.delete(open);
+				if (!started) drafts.wait(k, false);
 				refresh();
 			}
 		}
@@ -8666,6 +9260,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			try {
 				const until = Date.now() + stopTiming$1.startWaitMs;
 				while (starting.has(open) && Date.now() < until) await new Promise((r) => win.setTimeout(r, 150));
+				if (tookBack.delete(open)) return void stopping.delete(open);
 				const stopped = await stopDraft(createApi(host), who);
 				if (stopping.get(open) !== 0) return;
 				stopping.set(open, Date.now());
@@ -8812,11 +9407,18 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			inchat.setBox(now ? boxText.get(now) ?? "" : "");
 			inchat.setPace(paceOf(now));
 			boxOf = now;
+			look();
 			refresh();
+		}
+		function look() {
+			const open = openThread();
+			const girl = open ? deps.girl(open) : null;
+			if (open && girl?.synced) drafts.refresh(key(open), whoOf(girl), true);
 		}
 		return {
 			draw,
 			chatChanged,
+			look,
 			watch: () => inchat.watch(),
 			synced: (thread, ids) => {
 				const now = drafts.moment();
@@ -9214,7 +9816,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 	var CHAT_LOAD_MS = 2e4;
 	var KEEP_OPEN = "Keep this tab open until it finishes.";
 	var timing$1 = {
-		importingRecheckMs: 2e4,
 		watchMs: 1500,
 		noteMs: 5e3,
 		settleMs: 500,
@@ -9224,7 +9825,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		lockMs: 250
 	};
 	var storyTiming = {
-		pollMs: 2500,
+		lookMs: 250,
 		giveUpMs: 24e4
 	};
 	function start$1(host, win) {
@@ -9248,16 +9849,24 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		let held = false;
 		const hand = new Hand(win);
 		const drafts = new DraftsWatch(() => createApi(host), () => refresh(), () => hand.gap());
-		const quiet = new QuietLook(win);
 		const dropdown = new DraftsDrop({
 			doc: win.document,
 			watch: drafts,
 			onChange: () => refresh()
 		});
 		function draftsPill(key, who, extra) {
+			onBadge = {
+				key,
+				who
+			};
 			drafts.refresh(key, who);
-			return dropdown.pill(key, who, createApi(host).origin, extra);
+			const p = dropdown.pill(key, who, createApi(host).origin, extra);
+			return p?.kind === "pill" ? {
+				...p,
+				...drafts.get(key)?.job ? { busy: true } : {}
+			} : null;
 		}
+		let onBadge = null;
 		const storyRuns = new Map();
 		const storyClock = new MeterClock(win, () => refresh());
 		const live = new LiveChat();
@@ -9402,13 +10011,19 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				};
 				inRizzBot.set(key, girl);
 				host.set(addedKey(origin, key), girl);
-				if (girl.importing) win.setTimeout(() => {
-					if (inRizzBot.get(key) === girl) inRizzBot.delete(key);
-					refresh();
-				}, timing$1.importingRecheckMs);
+				if (girl.importing) imports.set(key, {
+					user,
+					from: drafts.moment()
+				});
 			}).catch((e) => {
-				inRizzBot.set(key, null);
-				if (e instanceof ApiError && e.status === 404) host.del(addedKey(origin, key));
+				const gone = e instanceof ApiError && e.status === 404;
+				if (gone) host.del(addedKey(origin, key));
+				const last = gone ? null : knownGirl(key) ?? null;
+				inRizzBot.set(key, last);
+				if (last?.importing) imports.set(key, {
+					user,
+					from: drafts.moment()
+				});
 			}).finally(() => {
 				asking.delete(key);
 				refresh();
@@ -9424,6 +10039,19 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			inRizzBot.set(handle.toLowerCase(), girl);
 			host.set(addedKey(createApi(host).origin, handle), girl);
 		}
+		const imports = new Map();
+		function lookAtImports() {
+			for (const [key, imp] of imports) {
+				const k = `u:${key}`;
+				const a = drafts.get(k);
+				const asked = a ? drafts.askedAt(a) : null;
+				if (!a || asked === null || asked < imp.from || a.job?.look === "import" || drafts.expected(k)) continue;
+				imports.delete(key);
+				inRizzBot.delete(key);
+				lookup(imp.user);
+				imp.ended?.();
+			}
+		}
 		function scheduleRefresh() {
 			if (refreshTimer !== null) return;
 			refreshTimer = win.setTimeout(() => {
@@ -9432,6 +10060,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			}, 150);
 		}
 		function idle() {
+			onBadge = null;
 			const threadId = threadFromPath(win.location.pathname);
 			const username = profileFromPath(win.location.pathname);
 			const story = storyFromPath(win.location.pathname);
@@ -9472,41 +10101,54 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				label: "Checking RizzBot",
 				busy: true
 			};
-			if (girl?.unfinished && girl.importing) {
-				const g = girl;
+			if (!girl) return {
+				kind: "pill",
+				label: `Add @${snap.user.username} to RizzBot`,
+				onClick: () => ask(username)
+			};
+			const k = `u:${key}`;
+			const importing = !!girl.importing;
+			const pill = draftsPill(k, {
+				ig_id: snap.user.id,
+				ig_user: key
+			}, importing ? null : {
+				label: "Update",
+				onClick: () => void run(username, girl.name, null)
+			});
+			const answer = drafts.get(k);
+			const job = answer?.job ?? null;
+			const writing = drafts.drafting(k);
+			if (pill && !writing) return importing ? {
+				...pill,
+				busy: true
+			} : pill;
+			if (importing || writing || job) {
+				const say = job?.stage ?? (importing ? girl.unfinished ? `Adding @${snap.user.username}` : `Updating ${girl.name}` : writing ? "Writing your drafts" : "Working on her");
+				if (pill) return {
+					...pill,
+					label: say,
+					count: void 0,
+					busy: true
+				};
+				const slug = answer?.girl?.slug ?? girl.slug;
 				return {
 					kind: "pill",
-					label: `Adding @${snap.user.username}`,
-					title: "Her import is running. Press to open her in RizzBot",
-					onClick: () => host.openTab(`${createApi(host).origin}/chats/${encodeURIComponent(g.slug)}`)
+					label: say,
+					busy: true,
+					title: "RizzBot is working on her. Press to open her there.",
+					onClick: () => host.openTab(girlUrl$1(createApi(host).origin, slug))
 				};
 			}
-			if (girl?.unfinished) return {
+			if (girl.unfinished) return {
 				kind: "pill",
 				label: `Finish adding @${snap.user.username}`,
 				onClick: () => ask(username)
 			};
-			if (girl) {
-				const g = girl;
-				const pill = draftsPill(`u:${key}`, {
-					ig_id: snap.user.id,
-					ig_user: key
-				}, {
-					label: "Update",
-					onClick: () => void run(username, g.name, null)
-				});
-				if (pill) return pill;
-				return {
-					kind: "pill",
-					ok: true,
-					label: `${g.name} is in RizzBot`,
-					onClick: () => showAdded(username, g)
-				};
-			}
 			return {
 				kind: "pill",
-				label: `Add @${snap.user.username} to RizzBot`,
-				onClick: () => ask(username)
+				ok: true,
+				label: `${girl.name} is in RizzBot`,
+				onClick: () => showAdded(username, girl)
 			};
 		}
 		function behind(threadId) {
@@ -9550,7 +10192,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			}
 			if (!th?.her || th.group) return null;
 			const girl = knownGirl(th.her.username);
-			if (!girl || girl.unfinished) return null;
+			if (!girl || girl.unfinished && !girl.importing) return null;
 			return {
 				id: th.her.id,
 				username: th.her.username,
@@ -9720,13 +10362,6 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			if (drafts.get(byName)) drafts.refresh(byName, asked, true);
 			if (answer.drafting) drafts.expect(k, asked);
 			else drafts.refresh(k, asked, true);
-			if (newest?.from !== "her" || answer.drafting) quiet.cancel(k);
-			else if (answer.added > 0) quiet.her(k, timeOf(newest.at), async () => {
-				const open = threadFromPath(win.location.pathname);
-				const who = host.get(whoKey(urlId), null);
-				if (!open || keyOf(open) !== urlId || who?.id !== chat.her.id || win.document.visibilityState === "hidden") return false;
-				return stillQuiet(await drafts.look(k, asked));
-			});
 			host.del(heldKey(urlId));
 			for (const a of dm.thread(urlId)?.aliases ?? [urlId]) ui?.synced(a, idsIn(chat));
 		}
@@ -9984,7 +10619,10 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		function watchChat() {
 			if (win.document.visibilityState === "hidden") return;
 			const threadId = threadFromPath(win.location.pathname);
-			if (!threadId) return;
+			if (!threadId) {
+				if (onBadge) drafts.refresh(onBadge.key, onBadge.who);
+				return lookAtImports();
+			}
 			if (girlOf(threadId)) ui?.draw();
 			voice.look();
 			askVoice();
@@ -10071,6 +10709,16 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 					label: "Sending",
 					busy: true
 				};
+				case "waiting": {
+					const slug = drafts.get(r.key)?.girl?.slug;
+					return {
+						kind: "pill",
+						label: "Waiting for RizzBot",
+						busy: true,
+						title: "RizzBot is still working on her. Your picture goes by itself as soon as it is done.",
+						...slug ? { onClick: () => host.openTab(girlUrl$1(origin, slug)) } : {}
+					};
+				}
 				case "drafting": return {
 					kind: "pill",
 					label: "Drafting in RizzBot",
@@ -10209,62 +10857,82 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			const mine = () => storyRuns.get(who.username) === run;
 			refresh();
 			const api = createApi(host);
+			const until = Date.now() + storyTiming.giveUpMs;
+			const readSince = (from) => {
+				const a = drafts.get(key);
+				const asked = a ? drafts.askedAt(a) : null;
+				return a && asked !== null && asked > from ? a : null;
+			};
 			let failedBefore;
-			try {
-				const was = await fetchDrafts(api, ask);
-				run.before = was.drafts?.id ?? null;
-				failedBefore = was.failed?.at;
-			} catch {}
-			if (!mine()) return false;
-			try {
-				const r = await api.call("POST", "/api/connect/story-reply", {
-					ig_id: who.id ?? void 0,
-					ig_user: who.username,
-					kind: p.kind,
-					image: picture,
-					...caption ? { caption } : {}
-				}, 6e4);
+			for (let tries = 0;; tries++) {
+				try {
+					const was = await fetchDrafts(api, ask);
+					run.before = was.drafts?.id ?? null;
+					failedBefore = was.failed?.at;
+				} catch {}
 				if (!mine()) return false;
-				run.slug = r.slug;
-				run.phase = "drafting";
-			} catch (e) {
-				if (!mine()) return false;
-				const full = fullMeterOf(e);
-				if (e instanceof ApiError && e.status === 404 && e.body?.needs_profile) run.phase = "needs-profile";
-				else if (full) {
-					run.phase = "full";
-					run.full = full;
-				} else {
-					run.phase = "failed";
-					run.why = e instanceof Error ? e.message : "RizzBot could not take it";
+				try {
+					const r = await api.call("POST", "/api/connect/story-reply", {
+						ig_id: who.id ?? void 0,
+						ig_user: who.username,
+						kind: p.kind,
+						image: picture,
+						...caption ? { caption } : {}
+					}, 6e4);
+					if (!mine()) return false;
+					run.slug = r.slug;
+					run.phase = "drafting";
+					break;
+				} catch (e) {
+					if (!mine()) return false;
+					if (e instanceof ApiError && e.status === 409 && Date.now() < until) {
+						run.phase = "waiting";
+						const from = drafts.moment();
+						drafts.refresh(key, ask, true);
+						refresh();
+						let now = null;
+						do {
+							await sleep(storyTiming.lookMs);
+							if (!mine()) return false;
+							now = readSince(from);
+						} while (Date.now() < until && !(now?.girl && !now.job));
+						if (tries) await sleep(tries * 1e3);
+						continue;
+					}
+					const full = fullMeterOf(e);
+					if (e instanceof ApiError && e.status === 404 && e.body?.needs_profile) run.phase = "needs-profile";
+					else if (full) {
+						run.phase = "full";
+						run.full = full;
+					} else {
+						run.phase = "failed";
+						run.why = e instanceof Error ? e.message : "RizzBot could not take it";
+					}
+					refresh();
+					return false;
 				}
-				refresh();
-				return false;
 			}
+			const from = drafts.moment();
+			drafts.expect(key, ask);
 			refresh();
 			const end = Date.now() + storyTiming.giveUpMs;
-			let going = false;
 			while (mine() && Date.now() < end) {
-				await sleep(storyTiming.pollMs);
+				await sleep(storyTiming.lookMs);
 				if (!mine()) return false;
-				drafts.refresh(key, ask, true);
-				const a = drafts.get(key);
-				if (a?.drafts && a.drafts.id !== run.before) {
+				const a = readSince(from);
+				if (!a) continue;
+				if (a.drafts && a.drafts.id !== run.before) {
 					run.phase = "ready";
 					refresh();
 					return true;
 				}
-				if (a?.drafting) going = true;
-				else if (a?.failed && a.failed.at !== failedBefore) {
+				if (drafts.drafting(key)) continue;
+				if (a.failed && a.failed.at !== failedBefore) {
 					run.phase = "failed";
 					run.why = a.failed.why;
-					refresh();
-					return false;
-				} else if (going) {
-					storyRuns.delete(who.username);
-					refresh();
-					return false;
-				}
+				} else storyRuns.delete(who.username);
+				refresh();
+				return false;
 			}
 			if (mine()) {
 				run.phase = "slow";
@@ -10297,6 +10965,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 		}
 		function refresh() {
 			ui?.draw();
+			lookAtImports();
 			if (held) return;
 			panel.render(idle());
 		}
@@ -10528,23 +11197,37 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				});
 				return;
 			}
+			const her = res.name || name || "her";
+			const sent = got.payload;
 			knownAdded(username, {
 				slug: res.slug,
-				name: res.name || name
+				name: res.name || name,
+				...res.created ? { unfinished: true } : {},
+				importing: true
 			});
-			const sent = got.payload;
 			const profileDetail = sent.access === "limited" ? "profile only" : [plural$1(sent.posts.length, "post"), sent.highlights.length ? plural$1(sent.highlights.length, "highlight") : ""].filter(Boolean).join(", ");
 			const done = (chat) => {
-				panel.show({
+				const user = {
+					id: sent.user.id,
+					username: sent.user.username
+				};
+				const k = `u:${user.username.toLowerCase()}`;
+				const linked = choice?.attach_to && !res.created ? `Linked to ${her}. ` : "";
+				const says = {
+					running: linked ? "RizzBot is updating her now." : `RizzBot is ${res.created ? "importing" : "updating"} ${her} now.`,
+					done: linked ? "RizzBot has updated her." : res.created ? `${her} is in RizzBot.` : `RizzBot has updated ${her}.`,
+					over: ""
+				};
+				const card = (run) => ({
 					kind: "card",
 					tone: "ok",
 					icon: "ok",
 					title: "Upload complete",
 					text: [
-						choice?.attach_to && !res.created ? `Linked to ${res.name || name || "her"}. RizzBot is updating her now.` : `RizzBot is ${res.created ? "importing" : "updating"} ${res.name || name || "her"} now.`,
-						...got?.note ? [got.note] : [],
-						...chat.why ? [chat.why] : []
-					],
+						`${linked}${says[run]}`.trim(),
+						got?.note,
+						chat.why
+					].filter((t) => !!t),
 					checklist: [
 						{
 							label: "Her profile",
@@ -10556,10 +11239,14 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 							detail: chat.detail,
 							state: chat.ok ? "done" : chat.skipped ? "skipped" : "failed"
 						},
-						{
+						...run === "running" ? [{
 							label: res.created ? "Importing in RizzBot" : "Updating in RizzBot",
 							state: "running"
-						}
+						}] : [],
+						...run === "done" ? [{
+							label: res.created ? "Imported in RizzBot" : "Updated in RizzBot",
+							state: "done"
+						}] : []
 					],
 					...chat.open ? { buttons: [{
 						label: "Open and sync your chat",
@@ -10571,9 +11258,41 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 						label: "Open in RizzBot",
 						icon: "open",
 						muted: !!chat.open,
-						href: `${api.origin}/chats/${encodeURIComponent(res.slug)}`
+						href: girlUrl$1(api.origin, run === "done" && drafts.get(k)?.girl?.slug || res.slug)
 					},
 					onClose: release
+				});
+				const running = card("running");
+				panel.show(running);
+				const since = new Date(Date.now() - 6e5).toISOString();
+				const ended = async () => {
+					if (!panel.isShowing(running)) return;
+					const end = await api.call("GET", `/api/connect/runs?since=${encodeURIComponent(since)}`, void 0, 15e3).then((r) => importEndOf(r.ended, res.slug), () => null);
+					if (!panel.isShowing(running)) return;
+					if (end !== "failed") return panel.show(card(end ?? "over"));
+					panel.show({
+						kind: "card",
+						icon: "error",
+						tone: "error",
+						title: res.created ? "Could not add her" : "Could not update her",
+						text: [`RizzBot could not finish ${res.created ? "importing" : "updating"} ${her}. Try again.`],
+						buttons: [{
+							label: "Try again",
+							primary: true,
+							icon: "retry",
+							onClick: () => void run(username, name, null, got)
+						}],
+						onClose: release
+					});
+				};
+				imports.set(user.username.toLowerCase(), {
+					user,
+					from: drafts.moment(),
+					ended: () => void ended()
+				});
+				drafts.expect(k, {
+					ig_id: user.id,
+					ig_user: user.username.toLowerCase()
 				});
 			};
 			const open = dm.threadOf(sent.user.id) ?? host.get(chatOfKey(sent.user.id), null);
@@ -11029,7 +11748,16 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 			}
 			refresh();
 			win.setInterval(watchChat, timing$1.watchMs);
-			hand.onBack = () => refresh();
+			let looked = 0;
+			const back = () => {
+				if (Date.now() - looked > 1e3) {
+					looked = Date.now();
+					ui?.look();
+					if (onBadge) drafts.refresh(onBadge.key, onBadge.who, true);
+				}
+				refresh();
+			};
+			hand.onBack = back;
 			onUrlChange$1(win, () => {
 				profileSince = Date.now();
 				menuOpen = null;
@@ -11050,7 +11778,7 @@ button.seat:hover, button.seat:focus-visible { background: rgb(255 255 255 / .05
 				if (askingToConnect && createApi(host).connected()) {
 					askingToConnect = false;
 					release();
-				} else refresh();
+				} else back();
 				scheduleAuto(0);
 				reviewLanded();
 			});
@@ -11885,6 +12613,28 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			if (r.listed === "messages" || r.listNewest || r.updates.some((u) => u.messages.length) || (r.history?.size ?? 0) > 0 || this.sentCount(matchId) > 0) return true;
 			return r.listed === "new" ? false : null;
 		}
+		newestOf(matchId) {
+			const r = this.matches.get(matchId);
+			if (!r) return null;
+			if (r.newest?.version !== r.version) {
+				let last = null;
+				const later = (m) => {
+					if (msOf(m) !== null && this.side(r, m.sender) && (!last || captureOrder(last, m) < 0)) last = m;
+				};
+				if (r.listNewest) later(r.listNewest);
+				for (const u of r.updates) u.messages.forEach(later);
+				r.history?.forEach(later);
+				const m = last;
+				r.newest = {
+					version: r.version,
+					is: m && {
+						from: this.side(r, m.sender),
+						at: msOf(m)
+					}
+				};
+			}
+			return r.newest.is;
+		}
 		listedAs(matchId) {
 			return this.matches.get(matchId)?.listed ?? null;
 		}
@@ -12095,11 +12845,12 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		if (typeof o.name === "string" && o.name) b.name = o.name;
 		if (typeof o.added === "number" && o.added > 0) b.added = Math.floor(o.added);
 		if (typeof o.why === "string" && o.why) b.why = o.why;
-		if (o.last_from === "him" || o.last_from === "her") b.lastFrom = o.last_from;
+		if (o.last_from === "him" || o.last_from === "her" || o.last_from === null) b.lastFrom = o.last_from;
 		if (typeof o.last_at === "string" && o.last_at) b.lastAt = o.last_at;
 		const ready = readReady(o.ready);
 		if (ready) b.ready = ready;
 		if (typeof o.app === "string" && o.app) b.app = o.app;
+		if (typeof o.draft_in_ms === "number" && o.draft_in_ms >= 0) b.draftInMs = o.draft_in_ms;
 		return b;
 	}
 	var LOOKS = new Set([
@@ -12123,7 +12874,8 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				look,
 				stage: str(r.stage)?.trim() ?? null,
 				done: Math.min(whole(r.done), of),
-				of
+				of,
+				writing: typeof r.writing === "boolean" ? r.writing : look === "draft"
 			});
 		}
 		const ended = [];
@@ -12196,7 +12948,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			});
 		}
 		if (!b) return null;
-		if (f.drafting || look === "draft") return quiet({
+		if (f.drafting || look === "draft" && (f.run.writing || !f.ready)) return quiet({
 			label: "Drafting",
 			tone: "rose",
 			busy: true,
@@ -12358,20 +13110,27 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		if (!s.connected) return { kind: "connect" };
 		if (!s.onHerChat || s.group) return { kind: "hidden" };
 		const name = s.name ?? "her";
-		if (!(!!s.badge?.slug && s.badge.kind !== "not-imported" && s.existing)) {
+		if (!((s.badge ? !!s.badge.slug && s.badge.kind !== "not-imported" : !!s.read) && s.existing)) {
 			if (s.reading) return {
 				kind: "importing",
 				name,
 				slug: null,
 				say: "Reading her profile"
 			};
-			if (s.importing) return {
-				kind: "importing",
+			if (s.importing) return s.importing.slug ? {
+				kind: "in",
 				name,
 				slug: s.importing.slug
+			} : {
+				kind: "importing",
+				name,
+				slug: null
 			};
 		}
-		if (!s.badge) return { kind: "checking" };
+		if (!s.badge) return s.read ? {
+			kind: "in",
+			...s.read
+		} : { kind: "checking" };
 		if (s.badge.kind === "not-imported") return {
 			kind: "import",
 			name
@@ -13094,6 +13853,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		recheckMs: 3e4,
 		recheckMaxMs: 6e5,
 		importRecheckMs: 2e4,
+		importUsualMs: 23e3,
 		uploadMs: 500,
 		importDeadlineMs: 3e5
 	};
@@ -13104,22 +13864,28 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 	var runsTiming = {
 		firstMs: 4e3,
 		fastMs: 4e3,
-		idleMs: 3e4
+		openMs: 1e4,
+		idleMs: 3e4,
+		startingMs: 1e4
 	};
 	var SYNC_CHUNK = {
 		matches: 250,
 		bytes: 25e5
 	};
+	var BUSY = "RizzBot is already working on her. Wait for it to finish.";
 	function start(host, win) {
 		const doc = win.document;
 		const capture = new TinderCapture();
 		const panel = new Panel(doc);
 		const marks = new Marks(doc, () => rowTargets(doc));
 		const badges = new Map();
-		const isIn = (id) => {
+		const girlOf = (id) => {
 			const b = badges.get(id);
-			return !!b?.slug && b.kind !== "not-imported";
+			if (b && (!b.slug || b.kind === "not-imported")) return null;
+			const a = drafts.get(id);
+			return a?.girl && (!b || seenAt(a) > (badgeAt.get(id) ?? 0)) ? a.girl : b ? { slug: b.slug } : null;
 		};
+		const isIn = (id) => !!girlOf(id);
 		const mine = new Set();
 		const wordsMayGo = (id) => !ONLY_HIS || mine.has(id) || importing.has(id);
 		const sent = new Map();
@@ -13133,11 +13899,11 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		let openedAt = Date.now();
 		const hand = new Hand(win);
 		const drafts = new DraftsWatch(() => createApi(host), () => refresh(), () => hand.gap());
-		const quiet = new QuietLook(win);
 		let runs = new Map();
 		let runsNow = null;
 		let runsTimer = null;
 		let runsFlight = null;
+		const starts = new Map();
 		const failed = new Map();
 		const badgeAt = new Map();
 		const drawn = new Map();
@@ -13145,13 +13911,16 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		const stale = staleSets(host, STALE_KEY);
 		const staleSaid = staleSets(host, STALE_SAID_KEY);
 		const seenSends = new Map();
+		const seenNews = new Map();
 		const behind = new Map();
 		const landed = new WeakMap();
 		const starting = new Set();
+		const tookBack = new Set();
 		const stopping = new Map();
 		const staying = new Set();
 		const cardError = new Map();
 		const boxError = new Map();
+		const refused = new Map();
 		const stopped = new Map();
 		const pressFull = new Map();
 		const meterOf = (id, now = Date.now()) => {
@@ -13181,7 +13950,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			onChat: () => chatChanged(),
 			onOpen: () => {
 				const open = matchFromPath(win.location.pathname);
-				const slug = open ? badges.get(open)?.slug : null;
+				const slug = open ? girlOf(open)?.slug ?? importing.get(open)?.slug : null;
 				if (slug) host.openTab(girlUrl(createApi(host).origin, slug));
 			},
 			onReimport: () => {
@@ -13226,8 +13995,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		function expireImports() {
 			let gone = false;
 			for (const [id, imp] of importing) if (Date.now() - imp.since > timing.importDeadlineMs) {
-				importing.delete(id);
-				if (imp.stopped?.error) importFailed(id);
+				importEnded(id, imp.over?.how ?? null);
 				gone = true;
 			}
 			return gone;
@@ -13239,6 +14007,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				over = api.connection();
 				sent.clear();
 				mine.clear();
+				drafts.clear();
 			}
 			if (expireImports()) {
 				drawRings();
@@ -13293,12 +14062,13 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 					for (const b of chunk) {
 						sent.set(b.id, b.version);
 						const imp = importing.get(b.id);
-						const early = !!imp?.stopped && asked < imp.stopped.at;
+						const early = !!imp?.over && asked < imp.over.at;
 						if (early) sent.delete(b.id);
 						const lag = behind.get(b.id);
-						if (b.whole && lag && lag.synced === null && b.version >= lag.version) {
+						if (b.whole && lag && lag.synced === null && b.version >= lag.version && !needsRecheck(readBadge(r.badges?.[b.id]) ?? void 0)) {
 							lag.synced = drafts.moment();
 							drafts.refresh(b.id, { tinder_match: b.id }, true);
+							catchUp();
 						}
 						const badge = readBadge(r.badges?.[b.id]);
 						if (!badge) continue;
@@ -13318,17 +14088,11 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 						} else if (!askAgain.has(b.id)) askAgain.set(b.id, lookAgain(0));
 						if (badge.added) drafts.runOver(b.id, { tinder_match: b.id }, badge.lastFrom === "her" ? "her" : "other");
 						else if (was && was.kind !== badge.kind) drafts.refresh(b.id, { tinder_match: b.id }, true);
-						quietAfter(b.id, badge);
-						if (imp?.stopped) {
-							if (!early) {
-								importing.delete(b.id);
-								uploadedEnded(b.id, false);
-								if (imp.stopped.error) importFailed(b.id);
-							}
-						} else if (imp && (badge.kind !== "not-imported" && badge.kind !== "busy" || Date.now() - imp.since > timing.importDeadlineMs)) {
-							importing.delete(b.id);
-							uploadedEnded(b.id, isIn(b.id));
-						}
+						if (badge.draftInMs !== void 0) {
+							starts.set(b.id, Date.now() + badge.draftInMs);
+							scheduleRuns();
+						} else if ((badge.lastFrom !== "her" || badge.ready) && starts.delete(b.id)) scheduleRuns();
+						if (imp?.over && !early) importEnded(b.id, imp.over.how);
 					}
 					if (gotOn) {
 						for (const b of chunk) if (askAgain.has(b.id)) askAgain.set(b.id, lookAgain(0));
@@ -13360,23 +14124,6 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		function scheduleWaits() {
 			const next = Math.min(importing.size ? clock() + timing.importRecheckMs : Infinity, ...[...askAgain.values()].map((a) => a.at));
 			if (next < Infinity) scheduleSync(Math.max(timing.minGapMs, next - clock()));
-		}
-		function quietAfter(id, badge) {
-			if (badge.lastFrom !== "her" || badge.ready || !badge.slug) return quiet.cancel(id);
-			if (!badge.added) return;
-			const at = badge.lastAt ? Date.parse(badge.lastAt) : NaN;
-			quiet.her(id, Number.isFinite(at) ? at : null, () => quietLook(id));
-		}
-		async function quietLook(id) {
-			const b = badges.get(id);
-			if (doc.visibilityState === "hidden" || !b?.slug || b.lastFrom !== "her" || b.ready) return false;
-			if (matchFromPath(win.location.pathname) === id) {
-				const [answer] = await Promise.all([drafts.look(id, { tinder_match: id }), readRunsNow()]);
-				return stillQuiet(answer);
-			}
-			await readRunsNow();
-			const now = badges.get(id);
-			return (now?.slug ? runs.get(now.slug) : void 0)?.look !== "draft" && now?.lastFrom === "her" && !now.ready && !drafts.get(id)?.drafts;
 		}
 		function chunks(batch) {
 			const out = [];
@@ -13423,7 +14170,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		}
 		function ringOf(id, now) {
 			const badge = badges.get(id) ?? null;
-			const slug = badge?.slug ?? importing.get(id)?.slug ?? null;
+			const slug = girlOf(id)?.slug ?? importing.get(id)?.slug ?? null;
 			return ringFor(badge, {
 				tile: capture.listedAs(id) === "new",
 				syncing: inFlight.has(id),
@@ -13497,12 +14244,21 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			for (const id of badges.keys()) if (drafts.drafting(id)) return true;
 			return false;
 		}
-		function scheduleRuns(delay) {
+		function nextRunsRead() {
+			const now = Date.now();
+			let next = working() ? runsTiming.fastMs : hand.rests() ? handTiming.restGapMs : runsTiming.idleMs;
+			const open = matchFromPath(win.location.pathname);
+			if (!hand.rests() && open && isIn(open)) next = Math.min(next, runsTiming.openMs);
+			for (const [id, at] of starts) if (now - at > runsTiming.startingMs) starts.delete(id);
+			else next = Math.min(next, now - at < draftTiming.slackMs ? at - now + draftTiming.slackMs : runsTiming.fastMs);
+			return next;
+		}
+		function scheduleRuns(delay = nextRunsRead()) {
 			if (runsTimer !== null) win.clearTimeout(runsTimer);
 			runsTimer = win.setTimeout(() => {
 				runsTimer = null;
 				readRunsNow();
-			}, delay ?? (working() ? runsTiming.fastMs : hand.rests() ? handTiming.restGapMs : runsTiming.idleMs));
+			}, delay);
 		}
 		function readRunsNow() {
 			if (runsFlight) return runsFlight;
@@ -13511,13 +14267,25 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			runsFlight = (async () => {
 				try {
 					const asked = Date.now();
-					const before = runs;
 					const r = readRuns(await api.call("GET", `/api/connect/runs${runsNow ? `?since=${encodeURIComponent(runsNow)}` : ""}`, void 0, 15e3));
 					runs = r.runs;
 					if (r.now) runsNow = r.now;
 					const ended = [...r.ended].sort((a, b) => (Date.parse(a.at ?? "") || 0) - (Date.parse(b.at ?? "") || 0));
 					for (const e of ended) runEnded(e, asked, r.ended);
-					for (const imp of importing.values()) if (imp.slug && !imp.stopped && before.get(imp.slug)?.look === "import" && !runs.has(imp.slug)) scheduleSync(0);
+					for (const [id, imp] of importing) {
+						if (!imp.slug || imp.over || asked < imp.since || runs.get(imp.slug)?.look === "import") continue;
+						const how = ended.find((e) => e.look === "import" && e.slug === imp.slug)?.status ?? "done";
+						imp.over = {
+							at: Date.now(),
+							how
+						};
+						sent.delete(id);
+						scheduleSync(0);
+						if (!capture.evidence(id)) importEnded(id, how === "done" && !isIn(id) ? null : how);
+					}
+					const open = matchFromPath(win.location.pathname);
+					const slug = open ? girlOf(open)?.slug : null;
+					if (open && slug && runs.has(slug) && !drafts.get(open)?.job) drafts.refresh(open, { tinder_match: open }, true);
 				} catch {} finally {
 					runsFlight = null;
 					refresh();
@@ -13533,13 +14301,30 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				chat
 			});
 		}
-		function uploadedEnded(id, ok) {
+		const heardOver = new WeakSet();
+		function importsHeard() {
+			for (const [id, imp] of importing) {
+				const a = drafts.get(id);
+				if (!a || imp.from === void 0 || imp.over || !readSince(id, imp.from)) continue;
+				if (a.job?.look === "import") imp.seen = true;
+				else if ((a.girl || imp.seen) && !heardOver.has(a)) {
+					heardOver.add(a);
+					readRunsNow();
+				}
+			}
+		}
+		function importEnded(id, how) {
+			importing.delete(id);
+			const ok = how !== null && how !== "error" && isIn(id);
 			const u = uploaded;
-			if (u?.match !== id) return;
-			uploaded = null;
-			if (!panel.isShowing(u.card)) return;
-			if (ok) panel.show(u.done);
-			else release();
+			if (u?.match === id) {
+				uploaded = null;
+				if (panel.isShowing(u.card)) {
+					if (ok) panel.show(u.done());
+					else release();
+				}
+			}
+			if (how === "error" || how === "done" && !ok) importFailed(id);
 		}
 		function importFailed(id) {
 			const b = badges.get(id);
@@ -13551,18 +14336,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			const id = matchOfSlug(e.slug);
 			if (!id) return;
 			const look = e.look;
-			if (look === "import") {
-				const imp = importing.get(id);
-				if (imp && e.status !== "done") {
-					if (capture.evidence(id)) {
-						imp.stopped = {
-							at: Date.now(),
-							error: e.status === "error"
-						};
-						sent.delete(id);
-					} else importing.delete(id);
-				}
-			}
+			if ((starts.get(id) ?? Infinity) <= Date.now()) starts.delete(id);
 			if (look === "import" || needsRecheck(badges.get(id))) {
 				const waits = askAgain.get(id);
 				if (waits) waits.looks = 0;
@@ -13602,11 +14376,14 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			failed.delete(id);
 			pressFull.delete(id);
 			starting.add(id);
+			drafts.begin(id);
 			refresh();
+			let started = false;
 			try {
 				await settle(id);
 				const r = await pressSuggest(createApi(host), { tinder_match: id });
-				if (r.started) drafts.expect(id, { tinder_match: id });
+				started = r.started;
+				if (r.started) drafts.expect(id, { tinder_match: id }, r.joined);
 				else if (r.why !== "busy") stoppedFor(id, "RizzBot did not start her drafts. Open her chat to try again.", "RizzBot did not start her drafts. Try again.");
 			} catch (e) {
 				const full = fullMeterOf(e);
@@ -13617,6 +14394,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				const why = e instanceof Error ? e.message : null;
 				stoppedFor(id, why ?? "RizzBot could not be reached. Open her chat to try again.", why ?? "RizzBot could not be reached. Try again.");
 			} finally {
+				if (!started) drafts.wait(id, false);
 				starting.delete(id);
 				refresh();
 				scheduleRuns(runsTiming.fastMs);
@@ -13624,15 +14402,18 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 		}
 		function offer() {
 			const open = matchFromPath(win.location.pathname);
+			const imp = open ? importing.get(open) : void 0;
+			const took = !!open && imp?.from !== void 0 && (drafts.expected(open) || readSince(open, imp.from));
 			const o = offerFor({
 				connected: createApi(host).connected(),
 				onHerChat: !!open,
 				group: !!open && capture.isGroup(open),
 				name: open ? capture.nameOf(open) : null,
 				badge: open ? badges.get(open) ?? null : null,
-				importing: open ? importing.get(open) ?? null : null,
+				read: open ? drafts.get(open)?.girl ?? null : null,
+				importing: imp ? { slug: took ? imp.slug : null } : null,
 				reading: !!open && reading.has(open),
-				existing: !!open && (reading.get(open) ?? importing.get(open)?.existing ?? false)
+				existing: !!open && (reading.get(open) ?? imp?.existing ?? false)
 			});
 			const why = open ? stopped.get(open) : void 0;
 			return why && o.kind === "import" ? {
@@ -13640,20 +14421,30 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				say: why
 			} : o;
 		}
-		function sendsLanded() {
-			for (const id of capture.sentIds()) {
-				const sends = capture.sentCount(id);
-				if (sends <= (seenSends.get(id) ?? 0)) continue;
-				seenSends.set(id, sends);
+		function chatMoved() {
+			const moved = (id, at = Infinity) => {
 				const answer = drafts.get(id);
-				behind.set(id, {
+				if (sent.get(id) !== capture.matchVersion(id) || needsRecheck(badges.get(id)) || importing.has(id)) behind.set(id, {
 					since: Date.now(),
 					had: answer,
 					version: capture.matchVersion(id),
 					synced: null
 				});
-				if (answer?.drafts) stale.add(id, answer.drafts.id);
-				if (answer?.said?.at) staleSaid.add(id, answer.said.at);
+				if (answer?.drafts && !(Date.parse(answer.drafts.created_at) >= at)) stale.add(id, answer.drafts.id);
+				if (answer?.said?.at && !(Date.parse(answer.said.at) >= at)) staleSaid.add(id, answer.said.at);
+			};
+			for (const id of capture.sentIds()) {
+				const sends = capture.sentCount(id);
+				if (sends <= (seenSends.get(id) ?? 0)) continue;
+				seenSends.set(id, sends);
+				moved(id);
+			}
+			for (const [id, b] of badges) {
+				const newest = capture.newestOf(id);
+				const has = b.lastAt ? Date.parse(b.lastAt) : b.lastFrom === null ? 0 : importing.get(id)?.upTo ?? NaN;
+				if (!newest || !(newest.at > has + 1e3) || seenNews.get(id) === newest.at) continue;
+				seenNews.set(id, newest.at);
+				if (newest.from === "her" || !behind.has(id)) moved(id, newest.at);
 			}
 			for (const [id, b] of behind) {
 				const answer = drafts.get(id);
@@ -13661,24 +14452,49 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				if (b.synced !== null && !!answer && answer !== b.had && asked !== null && asked > b.synced || Date.now() - b.since > behindTiming.maxMs) behind.delete(id);
 			}
 		}
+		let catching = false;
+		function catchUp() {
+			if (catching) return;
+			catching = true;
+			win.setTimeout(() => {
+				catching = false;
+				refresh();
+				if ([...behind.values()].some((b) => b.synced !== null)) catchUp();
+			}, 300);
+		}
 		function drawInChat() {
 			const open = matchFromPath(win.location.pathname);
 			const o = offer();
-			if (open && o.kind === "in") drafts.refresh(open, { tinder_match: open });
+			if (open && (o.kind === "in" || o.kind === "checking")) drafts.refresh(open, { tinder_match: open });
 			const answer = open ? drafts.get(open) : void 0;
 			if (answer && !landed.has(answer)) landed.set(answer, Date.now());
-			sendsLanded();
+			chatMoved();
+			importsHeard();
 			const mine = sending && sending.match === open ? sending : null;
 			const note = open ? cardError.get(open) : void 0;
 			const drafting = !!open && (drafts.drafting(open) || starting.has(open));
+			const imp = open ? importing.get(open) : void 0;
+			const importingHer = o.kind === "importing" || !!imp || answer?.job?.look === "import";
+			const none = importingHer && !!open && !starting.has(open) && !drafts.expected(open) && answer?.job?.look !== "draft" && !(o.kind === "importing" && imp ? imp.lines : linesDue(open));
+			const wait = open && !none ? drafts.wait(open, drafting || o.kind === "importing") : null;
+			const busy = open ? refused.get(open) : void 0;
+			if (open && busy && answer && readSince(open, busy.from) && (!answer.job || (answer.drafts?.id ?? null) !== busy.set)) {
+				refused.delete(open);
+				if (boxError.get(open) === BUSY) boxError.delete(open);
+			}
 			const stopAt = open ? stopping.get(open) : void 0;
 			if (open && stopAt !== void 0 && stopAt > 0 && (!drafting || Date.now() - stopAt > stopTiming.holdMs)) stopping.delete(open);
 			const meter = open && o.kind === "in" ? meterOf(open) : null;
 			chatMeterClock.watch(meter);
 			inchat.render(inChatView({
-				offer: o,
+				offer: o.kind === "importing" ? {
+					...o,
+					wait
+				} : o,
 				answer,
 				drafting,
+				wait,
+				importing: !!imp,
 				starting: !!open && starting.has(open),
 				sending: mine ? {
 					line: mine.line,
@@ -13686,11 +14502,11 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 					of: mine.of
 				} : null,
 				shown: mine ? mine.set : null,
-				staleSet: open ? stale.of(open) : null,
+				staleSet: open ? answer?.drafts && maybeOld(open, answer.drafts) ? answer.drafts.id : stale.of(open) : null,
 				staleSaid: open ? staleSaid.of(open) : null,
 				behind: !!open && behind.has(open),
 				stopping: !!open && stopping.has(open),
-				reimporting: !!open && (addingNow !== null || reading.has(open) || importing.has(open)),
+				reimporting: !!open && (addingNow !== null || importingHer),
 				full: meterNote(meter, createApi(host).origin),
 				staying: !!open && staying.has(open)
 			}), {
@@ -13710,6 +14526,16 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				await new Promise((r) => win.setTimeout(r, 150));
 			}
 		}
+		const linesDue = (id) => capture.newestOf(id)?.from !== "him";
+		const readSince = (id, from) => {
+			const a = drafts.get(id);
+			return !!a && (drafts.askedAt(a) ?? 0) > from;
+		};
+		function maybeOld(id, set) {
+			if (badges.has(id)) return false;
+			const newest = capture.newestOf(id);
+			return newest ? Date.parse(set.created_at) < newest.at : capture.hasMessages(id) !== false;
+		}
 		async function runStart(text) {
 			const open = matchFromPath(win.location.pathname);
 			if (!open || starting.has(open)) return;
@@ -13720,22 +14546,36 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			stopped.delete(open);
 			pressFull.delete(open);
 			stopping.delete(open);
+			refused.delete(open);
 			starting.add(open);
+			tookBack.delete(open);
+			drafts.begin(open, { asked: !!text });
 			refresh();
+			let started = false;
 			try {
 				await settle(open);
 				const api = createApi(host);
-				const r = text ? await askRizzBot(api, who, text, drafts.get(open)?.drafts?.id ?? null) : await pressSuggest(api, who);
-				if (r.started) {
+				const r = await pressUntilFree(win, () => text ? askRizzBot(api, who, text, drafts.get(open)?.drafts?.id ?? null) : pressSuggest(api, who), () => stopping.has(open));
+				started = !!r?.started;
+				if (!r) tookBack.add(open);
+				else if (r.started) {
 					if (text && matchFromPath(win.location.pathname) === open) inchat.clearBox();
 					boxText.delete(open);
-					drafts.expect(open, who);
-				} else boxError.set(open, r.why === "busy" ? "RizzBot is already working on her. Wait for it to finish." : "RizzBot did not start. Try again.");
+					drafts.expect(open, who, r.joined);
+				} else if (r.why === "busy") {
+					boxError.set(open, BUSY);
+					refused.set(open, {
+						from: drafts.moment(),
+						set: drafts.get(open)?.drafts?.id ?? null
+					});
+					drafts.refresh(open, who, true);
+				} else boxError.set(open, "RizzBot did not start. Try again.");
 			} catch (e) {
 				const full = fullMeterOf(e);
 				if (full) pressFull.set(open, full);
 				else boxError.set(open, e instanceof Error ? e.message : "RizzBot could not be reached. Try again.");
 			} finally {
+				if (!started) drafts.wait(open, false);
 				starting.delete(open);
 				refresh();
 				scheduleRuns(runsTiming.fastMs);
@@ -13752,6 +14592,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			try {
 				const until = Date.now() + stopTiming.startWaitMs;
 				while (starting.has(open) && Date.now() < until) await new Promise((r) => win.setTimeout(r, 150));
+				if (tookBack.delete(open)) return void stopping.delete(open);
 				const stopped = await stopDraft(createApi(host), who);
 				if (stopping.get(open) !== 0) return;
 				stopping.set(open, Date.now());
@@ -13981,6 +14822,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				name
 			};
 			held = true;
+			if (!existing && linesDue(matchId)) drafts.begin(matchId, { usualMs: timing.importUsualMs });
 			const began = Date.now();
 			let creeping = true;
 			const creep = () => {
@@ -14011,13 +14853,16 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				reading.delete(matchId);
 				creeping = false;
 			}
-			if (read.ok) return runImport(matchId, onExisting, read.panel, {
+			if (read.ok) await runImport(matchId, onExisting, read.panel, {
 				from: readBar(Date.now() - began),
 				existing
 			});
-			doneAdding();
-			notRead(onExisting === "full");
-			refresh();
+			else {
+				doneAdding();
+				notRead(onExisting === "full");
+				refresh();
+			}
+			if (!importing.has(matchId)) drafts.wait(matchId, false);
 		}
 		function notWhileSending(onExisting) {
 			held = true;
@@ -14075,10 +14920,15 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				name
 			};
 			held = true;
+			const lines = !existing && !onExisting && linesDue(matchId);
+			if (lines && go.from === void 0) drafts.begin(matchId, { usualMs: timing.importUsualMs });
+			const upTo = capture.newestOf(matchId)?.at ?? 0;
 			importing.set(matchId, {
 				slug: null,
 				since: Date.now(),
-				existing
+				existing,
+				lines,
+				upTo
 			});
 			refresh();
 			const api = createApi(host);
@@ -14111,8 +14961,13 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				importing.set(matchId, {
 					slug,
 					since: Date.now(),
-					existing
+					existing,
+					lines,
+					upTo,
+					from: drafts.moment()
 				});
+				if (lines) drafts.expect(matchId, { tinder_match: matchId });
+				else drafts.refresh(matchId, { tinder_match: matchId }, true);
 				const photos = Array.isArray(payload.user?.photos) ? payload.user.photos.length : 0;
 				const messages = Array.isArray(payload.messages) ? payload.messages.length : 0;
 				const card = (over) => ({
@@ -14144,14 +14999,14 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 						label: "Open in RizzBot",
 						icon: "open",
 						first: true,
-						href: girlUrl(api.origin, slug)
+						href: girlUrl(api.origin, girlOf(matchId)?.slug ?? slug)
 					},
 					onClose: release
 				});
 				uploaded = {
 					match: matchId,
 					card: card(false),
-					done: card(true)
+					done: () => card(true)
 				};
 				panel.show(uploaded.card);
 				recheck = true;
@@ -14159,6 +15014,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 				scheduleRuns(runsTiming.fastMs);
 			} else {
 				importing.delete(matchId);
+				drafts.wait(matchId, false);
 				if (end.kind === "exists") panel.show({
 					kind: "card",
 					icon: "warn",
@@ -14241,6 +15097,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			if (now && why) stopped.set(now, why.chat);
 			inchat.setBox(now ? boxText.get(now) ?? "" : "");
 			boxOf = now;
+			if (now && (isIn(now) || importing.get(now)?.slug)) drafts.refresh(now, { tinder_match: now }, true);
 			if (addingNow) {
 				if (waitNotice && lastAdding) {
 					waitNotice = false;
@@ -14249,13 +15106,21 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 			} else if (!panel.isWorking()) held = false;
 			refresh();
 		}
+		let lookedAt = 0;
+		function lookNow() {
+			if (Date.now() - lookedAt < 1e3) return;
+			lookedAt = Date.now();
+			const open = matchFromPath(win.location.pathname);
+			if (open && isIn(open)) drafts.refresh(open, { tinder_match: open }, true);
+			scheduleRuns(0);
+		}
 		const onReady = () => {
 			marks.watch();
 			inchat.watch();
 			refresh();
 			onUrlChange(win, chatChanged, URL_POLL_MS);
 			scheduleRuns(runsTiming.firstMs);
-			hand.onBack = () => scheduleRuns(0);
+			hand.onBack = lookNow;
 			doc.addEventListener("visibilitychange", () => {
 				if (doc.visibilityState !== "hidden") cameBack();
 			});
@@ -14267,6 +15132,7 @@ button.bd.ghost:hover { background: #e11d48; color: #fff; box-shadow: 0 0 0 2.5p
 					scheduleRuns(runsTiming.firstMs);
 				} else {
 					refresh();
+					lookNow();
 					cameBack();
 				}
 				drawRings();
