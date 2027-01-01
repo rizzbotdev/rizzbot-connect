@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.37.2
+// @version      1.38.0
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -7012,7 +7012,7 @@ ${GHOST_CSS}
 		const username = str$3(raw.username, 30);
 		if (typeof id !== "string" && typeof id !== "number" || !username) return null;
 		const links = [...arr$1(raw.bio_links).map((l) => str$3(get(l, "url"), 500)), str$3(raw.external_url, 500)].filter((u) => !!u && /^https?:\/\//.test(u));
-		const pic = [
+		const pic = raw.has_profile_pic === false ? null : [
 			get(raw, "hd_profile_pic_url_info", "url"),
 			raw.profile_pic_url_hd,
 			raw.profile_pic_url
@@ -7428,29 +7428,31 @@ ${GHOST_CSS}
 			this.name = "GuardError";
 		}
 	};
-	var ALLOWED = [/^\/api\/v1\/feed\/reels_media\/\?reel_ids=highlight%3A\d{1,25}(?:&reel_ids=highlight%3A\d{1,25}){0,9}$/];
+	var HIGHLIGHTS_PATH = "/api/v1/feed/reels_media/";
+	var HIGHLIGHT_LIST = /^\["highlight:\d{1,25}"(?:,"highlight:\d{1,25}"){0,9}\]$/;
 	var FORBIDDEN = /seen|follow|friendship|like|comment|\/stories?\/|\/reel\/|create|delete|edit|block|report|mute|broadcast|\/items\/|approve|decline|hide|leave|direct_v2|media\/\d+\/(?!$)/i;
 	function hasForbiddenWord(path) {
 		return FORBIDDEN.test(path);
 	}
 	function isAllowedPath(path) {
-		return ALLOWED.some((r) => r.test(path)) && !hasForbiddenWord(path);
+		return path === "/api/v1/feed/reels_media/" && !hasForbiddenWord(path);
 	}
-	function assertAllowed(path) {
+	function assertAllowed(path, reels) {
 		if (!isAllowedPath(path)) throw new GuardError(path);
+		if (!HIGHLIGHT_LIST.test(reels)) throw new GuardError(`${path} ${reels}`);
 	}
-	function reelsMediaPath(ids) {
-		if (!ids.length || ids.length > 10) throw new GuardError(`reels_media with ${ids.length} ids`);
-		for (const id of ids) if (!/^highlight:\d{1,25}$/.test(id)) throw new GuardError(`reel id ${id}`);
-		const path = "/api/v1/feed/reels_media/?" + ids.map((id) => "reel_ids=" + encodeURIComponent(id)).join("&");
-		assertAllowed(path);
-		return path;
+	function highlightList(ids) {
+		const list = JSON.stringify(ids);
+		assertAllowed(HIGHLIGHTS_PATH, list);
+		return list;
 	}
 	var InstagramError = class extends Error {
 		kind;
-		constructor(kind, message) {
+		why;
+		constructor(kind, message, why = null) {
 			super(message);
 			this.kind = kind;
+			this.why = why;
 			this.name = "InstagramError";
 		}
 	};
@@ -7461,24 +7463,55 @@ ${GHOST_CSS}
 		failed: "Instagram did not answer as expected. Reload her profile and try again."
 	};
 	var WEB_APP_ID = "936619743392459";
+	function pageKeys(doc) {
+		const out = {
+			formToken: null,
+			build: null
+		};
+		const value = (text, r) => {
+			const m = r.exec(text)?.[1];
+			try {
+				return m ? JSON.parse(`"${m}"`) : null;
+			} catch {
+				return null;
+			}
+		};
+		for (const s of Array.from(doc.querySelectorAll("script[type=\"application/json\"]"))) {
+			const text = s.textContent ?? "";
+			out.formToken ??= value(text, /"DTSGInitialData",\[\],\{"token":"((?:[^"\\]|\\.)+)"/);
+			out.build ??= value(text, /"rollout_hash":"((?:[^"\\]|\\.)+)"/);
+			if (out.formToken && out.build) break;
+		}
+		return out;
+	}
+	var csrfOf = (env) => /(?:^|;\s*)csrftoken=([^;]+)/.exec(env.cookie)?.[1] ?? "";
 	function headersFor(env) {
-		const csrf = /(?:^|;\s*)csrftoken=([^;]+)/.exec(env.cookie)?.[1] ?? "";
 		return {
 			accept: "*/*",
+			"content-type": "application/x-www-form-urlencoded",
 			"x-ig-app-id": env.appId && /^\d+$/.test(env.appId) ? env.appId : WEB_APP_ID,
-			"x-csrftoken": csrf,
+			"x-csrftoken": csrfOf(env),
+			...env.build ? { "x-instagram-ajax": env.build } : {},
 			"x-ig-www-claim": env.wwwClaim || "0",
 			"x-requested-with": "XMLHttpRequest",
 			"x-asbd-id": "359341"
 		};
 	}
+	function formFor(reels, env) {
+		const signed = env.formToken || csrfOf(env);
+		const form = new URLSearchParams({ reel_ids: reels });
+		if (env.formToken) form.set("fb_dtsg", env.formToken);
+		if (signed) form.set("jazoest", `2${Array.from({ length: signed.length }, (_, i) => signed.charCodeAt(i)).reduce((a, b) => a + b, 0)}`);
+		return form.toString();
+	}
 	var SLOW_DOWN_RE = /wait a few minutes|please wait|try again later|"spam":\s*true/;
 	var LOGIN_RE = /checkpoint_required|challenge_required|login_required|"require_login":\s*true/;
 	function failureFrom(status, body) {
 		const lower = body.slice(0, 2e3).toLowerCase();
-		if (status === 429 || SLOW_DOWN_RE.test(lower)) return new InstagramError("slow-down", COPY["slow-down"]);
-		if (status === 401 || status === 403 || LOGIN_RE.test(lower)) return new InstagramError("login", COPY.login);
-		return new InstagramError("failed", COPY.failed);
+		const why = String(status);
+		if (status === 429 || SLOW_DOWN_RE.test(lower)) return new InstagramError("slow-down", COPY["slow-down"], why);
+		if (status === 401 || LOGIN_RE.test(lower)) return new InstagramError("login", COPY.login, why);
+		return new InstagramError("failed", COPY.failed, why);
 	}
 	function readAnswer(status, text) {
 		if (status < 200 || status >= 300) throw failureFrom(status, text);
@@ -7486,7 +7519,7 @@ ${GHOST_CSS}
 		try {
 			json = JSON.parse(text);
 		} catch {
-			throw new InstagramError("failed", COPY.failed);
+			throw new InstagramError("failed", COPY.failed, "no JSON");
 		}
 		const top = json && typeof json === "object" ? json : null;
 		if (top && (top.status === "fail" || typeof top.message === "string" && (LOGIN_RE.test(top.message.toLowerCase()) || SLOW_DOWN_RE.test(top.message.toLowerCase())))) throw failureFrom(status, JSON.stringify(json));
@@ -7494,23 +7527,26 @@ ${GHOST_CSS}
 	}
 	var READ_TIMEOUT_MS = 3e4;
 	var IG_ORIGIN = "https://www.instagram.com";
-	function createIgGet(pageFetch, env) {
-		return async (path) => {
-			assertAllowed(path);
+	function createReadHighlights(pageFetch, env) {
+		return async (ids) => {
+			const reels = highlightList(ids);
 			let r;
 			try {
-				const url = new URL(path, IG_ORIGIN);
+				const url = new URL(HIGHLIGHTS_PATH, IG_ORIGIN);
 				if (url.origin !== IG_ORIGIN) throw new InstagramError("failed", "RizzBot Connect refused a request that was not to Instagram.");
+				assertAllowed(url.pathname + url.search, reels);
+				const e = env();
 				r = await pageFetch(url.href, {
-					method: "GET",
+					method: "POST",
 					credentials: "same-origin",
-					headers: headersFor(env()),
+					headers: headersFor(e),
+					body: formFor(reels, e),
 					signal: AbortSignal.timeout(READ_TIMEOUT_MS)
 				});
 				return readAnswer(r.status, await r.text());
 			} catch (e) {
 				if (e instanceof InstagramError) throw e;
-				throw new InstagramError("failed", COPY.failed);
+				throw new InstagramError("failed", COPY.failed, "no answer");
 			}
 		};
 	}
@@ -7522,6 +7558,7 @@ ${GHOST_CSS}
 		pauseMax: 3e3
 	};
 	var SEND_FRAMES = 200;
+	var SEND_FRAMES_IN_ALL = 1500;
 	var NeedReloadError = class extends Error {
 		constructor() {
 			super("RizzBot Connect has not seen her profile load yet. Reload the page, then press Add to RizzBot again.");
@@ -7553,6 +7590,7 @@ ${GHOST_CSS}
 		let postsComplete = false;
 		const highlights = [];
 		let highlightsSkipped = 0;
+		let highlightsWhy = null;
 		let highlightsLoaded = true;
 		if (!limited) {
 			let cur = snap;
@@ -7572,21 +7610,28 @@ ${GHOST_CSS}
 			highlightsLoaded = latest.tray !== null;
 			const tray = latest.tray ?? [];
 			const toRead = tray.slice(0, LIMITS.highlights);
-			highlightsSkipped = tray.length - toRead.length;
 			let stopped = false;
+			const unread = (batch) => {
+				highlightsSkipped += batch.length;
+				for (const stub of batch) highlights.push({
+					...stub,
+					items: []
+				});
+			};
 			for (let i = 0; i < toRead.length; i += 10) {
 				const batch = toRead.slice(i, i + 10);
 				if (stopped) {
-					highlightsSkipped += batch.length;
+					unread(batch);
 					continue;
 				}
 				d.progress(`Reading her highlights (${Math.min(i + batch.length, toRead.length)} of ${toRead.length})`, .45 + .5 * (i / Math.max(1, toRead.length)));
 				if (requests > 0) await pause();
 				requests++;
 				try {
-					const reels = reelsOf(await d.ig(reelsMediaPath(batch.map((h) => h.id))));
+					const reels = reelsOf(await d.readHighlights(batch.map((h) => h.id)));
 					for (const stub of batch) {
-						const items = (reels.get(stub.id) ?? []).map(toMedia).filter((m) => !!m).slice(0, SEND_FRAMES);
+						const sent = highlights.reduce((n, h) => n + h.items.length, 0);
+						const items = (reels.get(stub.id) ?? []).map(toMedia).filter((m) => !!m).slice(0, Math.min(SEND_FRAMES, SEND_FRAMES_IN_ALL - sent));
 						highlights.push({
 							...stub,
 							items
@@ -7594,11 +7639,13 @@ ${GHOST_CSS}
 					}
 				} catch (e) {
 					if (e instanceof InstagramError && e.kind === "login") throw e;
-					highlightsSkipped += batch.length;
+					unread(batch);
+					highlightsWhy ??= (e instanceof InstagramError ? e.why : null) ?? "failed";
 					if (e instanceof InstagramError && e.kind === "slow-down") stopped = true;
 				}
 			}
-			if (highlightsSkipped > 0) notes.push(`${highlightsSkipped} of her highlights were not read. Import her again later to add them.`);
+			unread(tray.slice(toRead.length));
+			if (highlightsSkipped > 0) notes.push(`${highlightsSkipped} of her highlights were not read. ${highlightsWhy && !stopped ? "Reload her profile, then import her again" : "Import her again later"} to add them.`);
 			if (latest.tray === null) notes.push("Her highlights had not loaded, so none came in. Reload and import again to add them.");
 		} else notes.push("Her account is private and you do not follow her, so only her name, bio and photo came in.");
 		return {
@@ -7614,6 +7661,7 @@ ${GHOST_CSS}
 				postsComplete,
 				highlights,
 				highlightsSkipped,
+				highlightsWhy,
 				highlightsLoaded
 			},
 			note: notes.length ? notes.join(" ") : null
@@ -10336,7 +10384,8 @@ ${GHOST_CSS}
 			if (!th?.her || th.group) return;
 			if (host.get(chatOfKey(th.her.id), null) !== th.key) host.set(chatOfKey(th.her.id), th.key);
 		}
-		const ig = createIgGet(pageFetch, () => ({
+		const readHighlights = createReadHighlights(pageFetch, () => ({
+			...pageKeys(win.document),
 			cookie: win.document.cookie,
 			wwwClaim: safe(() => win.sessionStorage.getItem("www-claim-v2"))
 		}));
@@ -11428,7 +11477,7 @@ ${GHOST_CSS}
 					show("Reading her profile", .03);
 					got = await collect(username, {
 						capture,
-						ig,
+						readHighlights,
 						loadMorePosts,
 						sleep,
 						progress: (line, fraction) => show(line, (fraction ?? .1) * PROFILE_SHARE),
