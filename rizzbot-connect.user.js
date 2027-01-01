@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RizzBot Connect
 // @namespace    https://rizzbotproject.vercel.app
-// @version      1.38.0
+// @version      1.39.0
 // @author       rizzbotdev
 // @description  Bring girls into RizzBot from the sites you use in your browser. Google Messages for web: a texting chat you link to a girl gets her drafts inside the chat, with a Send that goes through the page's own field, and syncs to RizzBot by itself; every other chat gets nothing. Reads only what the page shows; never sends Google a request of its own. Instagram: add her from her profile, with your chat; her chat then syncs by itself, and her drafts sit inside the chat with a Send that goes through Instagram's own field. Draft replies to the story or post you are looking at. Reads only what you can see; never likes, follows or opens a story for you. Tinder: a ring on every match's photo that follows her state in RizzBot, chats synced by themselves, one-press import of her whole profile, and her drafts inside the chat with a Send that goes through Tinder's own field. Never sends Tinder a request of its own.
 // @license      UNLICENSED
@@ -7303,21 +7303,26 @@ ${GHOST_CSS}
 		byId = new Map();
 		idByName = new Map();
 		lastUserId = null;
+		emptyRow = false;
 		entry(id) {
 			let e = this.byId.get(id);
 			if (!e) {
 				e = {
 					user: null,
+					noPicture: false,
 					posts: new Map(),
 					morePosts: false,
-					tray: null
+					tray: null,
+					row: [],
+					firstPage: [],
+					moreTray: false
 				};
 				this.byId.set(id, e);
 			}
 			this.byId.delete(id);
 			this.byId.set(id, e);
 			while (this.byId.size > KEEP_PROFILES) {
-				const oldest = this.byId.keys().next().value;
+				const oldest = [...this.byId.keys()].find((k) => k !== this.lastUserId);
 				this.byId.delete(oldest);
 				for (const [name, uid] of this.idByName) if (uid === oldest) this.idByName.delete(name);
 			}
@@ -7341,7 +7346,13 @@ ${GHOST_CSS}
 			this.idByName.set(user.username, user.id);
 			const e = this.entry(user.id);
 			e.user = e.user ? mergeUser(e.user, user) : user;
-			if ("biography" in raw) this.lastUserId = user.id;
+			if (typeof raw.has_profile_pic === "boolean") e.noPicture = !raw.has_profile_pic;
+			if (e.noPicture) e.user.profilePic = null;
+			if ("biography" in raw) {
+				this.lastUserId = user.id;
+				if (this.emptyRow) e.tray ??= [];
+				this.emptyRow = false;
+			}
 			return true;
 		}
 		takeTray(raw) {
@@ -7357,10 +7368,23 @@ ${GHOST_CSS}
 				list.push(stub);
 				byOwner.set(String(owner), list);
 			}
-			for (const [owner, list] of byOwner) this.entry(owner).tray = list;
-			if (edges.length === 0 && this.lastUserId && this.byId.has(this.lastUserId)) {
-				const e = this.byId.get(this.lastUserId);
+			const more = saysMore(raw);
+			for (const [owner, list] of byOwner) {
+				const e = this.entry(owner);
+				const next = e.firstPage.length > 0 && !list.some((h) => e.firstPage.slice(0, -1).includes(h.id));
+				if (!next) e.firstPage = more ? list.map((h) => h.id) : [];
+				e.row = next ? [...new Map([...e.row, ...list].map((h) => [h.id, h])).values()] : list;
+				e.moreTray = more && (!e.tray?.length || e.moreTray);
+				e.tray = more ? [...e.row, ...(e.tray ?? []).filter((h) => !e.row.some((r) => r.id === h.id))] : e.row;
+			}
+			if (edges.length === 0) {
+				const e = this.lastUserId ? this.byId.get(this.lastUserId) : void 0;
+				if (!e) {
+					this.emptyRow = true;
+					return false;
+				}
 				if (e.tray === null) e.tray = [];
+				e.moreTray = false;
 				return true;
 			}
 			return byOwner.size > 0;
@@ -7379,7 +7403,7 @@ ${GHOST_CSS}
 				this.entry(owner).posts.set(media.id, media);
 				kept = true;
 			}
-			const more = isObj$3(raw) && isObj$3(raw.page_info) ? raw.page_info.has_next_page === true : false;
+			const more = saysMore(raw);
 			for (const owner of owners) this.entry(owner).morePosts = more;
 			return kept;
 		}
@@ -7392,7 +7416,8 @@ ${GHOST_CSS}
 				user: e.user,
 				posts,
 				morePosts: e.morePosts,
-				tray: e.tray
+				tray: e.tray,
+				moreTray: e.moreTray
 			};
 		}
 		whoPosted(q) {
@@ -7417,6 +7442,7 @@ ${GHOST_CSS}
 			return [...this.byId.keys()];
 		}
 	};
+	var saysMore = (raw) => isObj$3(raw) && isObj$3(raw.page_info) && raw.page_info.has_next_page === true;
 	function mergeUser(older, newer) {
 		const out = { ...older };
 		for (const [k, v] of Object.entries(newer)) if (!(v === null || v === void 0 || v === "" || Array.isArray(v) && v.length === 0) || !(k in out)) out[k] = v;
@@ -7590,11 +7616,13 @@ ${GHOST_CSS}
 		let postsComplete = false;
 		const highlights = [];
 		let highlightsSkipped = 0;
+		let highlightsOver = 0;
 		let highlightsWhy = null;
 		let highlightsLoaded = true;
 		if (!limited) {
+			const goesOn = (s) => s.morePosts || !s.posts.length && (user.postCount ?? 0) > 0;
 			let cur = snap;
-			for (let i = 0; i < LIMITS.scrolls && cur.morePosts && cur.posts.length < LIMITS.posts; i++) {
+			for (let i = 0; i < LIMITS.scrolls && goesOn(cur) && cur.posts.length < LIMITS.posts; i++) {
 				d.progress("Scrolling her grid for more posts", .15 + i * .1);
 				await d.loadMorePosts();
 				const next = d.capture.snapshot(username) ?? cur;
@@ -7604,8 +7632,9 @@ ${GHOST_CSS}
 			}
 			const newest = [...cur.posts].sort((a, b) => (b.takenAt ?? 0) - (a.takenAt ?? 0));
 			posts = newest.slice(0, 60);
-			postsComplete = !cur.morePosts && newest.length <= 60;
-			if (cur.morePosts && cur.posts.length < LIMITS.posts && (user.postCount ?? 0) > cur.posts.length) notes.push("Some of her older posts did not load. Scroll her grid down, then import again to add them.");
+			postsComplete = !goesOn(cur) && newest.length <= 60;
+			if (!posts.length && goesOn(cur)) notes.push("Her posts had not loaded, so none came in. Reload and import again to add them.");
+			else if (cur.morePosts && cur.posts.length < LIMITS.posts && (user.postCount ?? 0) > cur.posts.length) notes.push("Some of her older posts did not load. Scroll her grid down, then import again to add them.");
 			const latest = d.capture.snapshot(username) ?? snap;
 			highlightsLoaded = latest.tray !== null;
 			const tray = latest.tray ?? [];
@@ -7618,10 +7647,19 @@ ${GHOST_CSS}
 					items: []
 				});
 			};
+			const over = (batch) => {
+				highlightsOver += batch.length;
+				unread(batch);
+			};
+			const room = () => SEND_FRAMES_IN_ALL - highlights.reduce((n, h) => n + h.items.length, 0);
 			for (let i = 0; i < toRead.length; i += 10) {
 				const batch = toRead.slice(i, i + 10);
 				if (stopped) {
 					unread(batch);
+					continue;
+				}
+				if (room() <= 0) {
+					over(batch);
 					continue;
 				}
 				d.progress(`Reading her highlights (${Math.min(i + batch.length, toRead.length)} of ${toRead.length})`, .45 + .5 * (i / Math.max(1, toRead.length)));
@@ -7630,11 +7668,14 @@ ${GHOST_CSS}
 				try {
 					const reels = reelsOf(await d.readHighlights(batch.map((h) => h.id)));
 					for (const stub of batch) {
-						const sent = highlights.reduce((n, h) => n + h.items.length, 0);
-						const items = (reels.get(stub.id) ?? []).map(toMedia).filter((m) => !!m).slice(0, Math.min(SEND_FRAMES, SEND_FRAMES_IN_ALL - sent));
-						highlights.push({
+						const got = reels.get(stub.id);
+						if (!got) {
+							unread([stub]);
+							highlightsWhy ??= "not in the answer";
+						} else if (got.length && room() <= 0) over([stub]);
+						else highlights.push({
 							...stub,
-							items
+							items: got.map(toMedia).filter((m) => !!m).slice(0, SEND_FRAMES)
 						});
 					}
 				} catch (e) {
@@ -7644,8 +7685,14 @@ ${GHOST_CSS}
 					if (e instanceof InstagramError && e.kind === "slow-down") stopped = true;
 				}
 			}
-			unread(tray.slice(toRead.length));
-			if (highlightsSkipped > 0) notes.push(`${highlightsSkipped} of her highlights were not read. ${highlightsWhy && !stopped ? "Reload her profile, then import her again" : "Import her again later"} to add them.`);
+			over(tray.slice(toRead.length));
+			const failed = highlightsSkipped - highlightsOver;
+			if (failed > 0) notes.push(`${failed} of her highlights ${failed === 1 ? "was" : "were"} not read. ${stopped ? "Import her again later" : "Reload her profile, then import her again"} to add ${failed === 1 ? "it" : "them"}.`);
+			if (highlightsOver > 0) notes.push(`${highlightsOver} of her highlights came in by title only, because one import can take no more.`);
+			if (latest.moreTray) {
+				highlightsSkipped++;
+				notes.push(highlightsOver === 0 && tray.length < LIMITS.highlights ? "Some of her highlights did not load. Go to the end of her highlights row, then import her again to add them." : "She has more highlights than one import can take, so some did not come in.");
+			}
 			if (latest.tray === null) notes.push("Her highlights had not loaded, so none came in. Reload and import again to add them.");
 		} else notes.push("Her account is private and you do not follow her, so only her name, bio and photo came in.");
 		return {
@@ -11638,7 +11685,8 @@ ${GHOST_CSS}
 				...res.created ? { unfinished: true } : {},
 				importing: true
 			});
-			const profileDetail = sent.access === "limited" ? "profile only" : [plural$1(sent.posts.length, "post"), sent.highlights.length ? plural$1(sent.highlights.length, "highlight") : ""].filter(Boolean).join(", ");
+			const read = sent.highlights.filter((h) => h.items.length).length;
+			const profileDetail = sent.access === "limited" ? "profile only" : [plural$1(sent.posts.length, "post"), read ? plural$1(read, "highlight") : ""].filter(Boolean).join(", ");
 			const done = (chat) => {
 				const user = {
 					id: sent.user.id,
